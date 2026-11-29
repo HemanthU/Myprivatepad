@@ -4,12 +4,13 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, FileArchive, Search, Folder, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, Music, Video, Code, Check, LayoutList, LayoutGrid } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, FileArchive, Search, Folder, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
 import { useToast } from "@/hooks/useToast";
 import PromptModal from "@/components/ui/PromptModal";
 import Tesseract from "tesseract.js";
+import JSZip from "jszip";
 
 // 700KB per chunk — safely under Firestore's 1MB document limit
 const CHUNK_SIZE = 700 * 1024;
@@ -76,6 +77,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrResultText, setOcrResultText] = useState<string | null>(null);
   const [textPreviewContent, setTextPreviewContent] = useState<string | null>(null);
+  const [pptxSlides, setPptxSlides] = useState<{ slideNumber: number; title: string; paragraphs: string[] }[] | null>(null);
+  const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   // In-memory instant blob cache (0ms subsequent loads)
@@ -104,7 +107,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     };
   }, []);
 
-  // Keyboard shortcut to close preview modal
+  // Keyboard shortcut to close preview modal & navigate presentation slides
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -114,10 +117,17 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           handleClosePreview();
         }
       }
+      if (previewFile && pptxSlides && pptxSlides.length > 0) {
+        if (e.key === "ArrowRight") {
+          setCurrentSlideIndex((prev) => Math.min(pptxSlides.length - 1, prev + 1));
+        } else if (e.key === "ArrowLeft") {
+          setCurrentSlideIndex((prev) => Math.max(0, prev - 1));
+        }
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [previewFile, ocrResultText]);
+  }, [previewFile, ocrResultText, pptxSlides]);
 
   const readFileAsDataUrl = (blob: Blob): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -377,6 +387,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
     setPreviewLoading(file.fileId);
     setTextPreviewContent(null);
+    setPptxSlides(null);
+    setCurrentSlideIndex(0);
 
     try {
       const category = getFileCategory(file.fileType, file.fileName);
@@ -387,6 +399,59 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         const response = await fetch(blobUrl);
         const text = await response.text();
         setTextPreviewContent(text);
+      }
+
+      // Client-side PPTX slide extraction
+      if (file.fileName.toLowerCase().endsWith(".pptx")) {
+        try {
+          const response = await fetch(blobUrl);
+          const arrayBuffer = await response.arrayBuffer();
+          const zip = await JSZip.loadAsync(arrayBuffer);
+
+          const slideFileNames = Object.keys(zip.files).filter((name) =>
+            /^ppt\/slides\/slide[0-9]+\.xml$/.test(name)
+          );
+
+          slideFileNames.sort((a, b) => {
+            const numA = parseInt(a.replace(/[^0-9]/g, ""), 10) || 0;
+            const numB = parseInt(b.replace(/[^0-9]/g, ""), 10) || 0;
+            return numA - numB;
+          });
+
+          if (slideFileNames.length > 0) {
+            const parser = new DOMParser();
+            const parsedSlides: { slideNumber: number; title: string; paragraphs: string[] }[] = [];
+
+            for (let i = 0; i < slideFileNames.length; i++) {
+              const xmlContent = await zip.files[slideFileNames[i]].async("text");
+              const xmlDoc = parser.parseFromString(xmlContent, "text/xml");
+              const pNodes = Array.from(xmlDoc.getElementsByTagNameNS("*", "p"));
+              const paragraphs: string[] = [];
+
+              pNodes.forEach((p) => {
+                const tNodes = Array.from(p.getElementsByTagNameNS("*", "t"));
+                const pText = tNodes.map((t) => t.textContent || "").join("").trim();
+                if (pText && !paragraphs.includes(pText)) {
+                  paragraphs.push(pText);
+                }
+              });
+
+              const title = paragraphs.length > 0 ? paragraphs[0] : `Slide ${i + 1}`;
+              const content = paragraphs.length > 1 ? paragraphs.slice(1) : [];
+
+              parsedSlides.push({
+                slideNumber: i + 1,
+                title,
+                paragraphs: content
+              });
+            }
+
+            setPptxSlides(parsedSlides);
+          }
+        } catch (err) {
+          console.warn("PPTX slide extraction fallback", err);
+          setPptxSlides(null);
+        }
       }
 
       setPreviewBlobUrl(blobUrl);
@@ -439,6 +504,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     if (previewFile?.isBurnAfterRead) deleteFile(previewFile);
     setPreviewFile(null);
     setTextPreviewContent(null);
+    setPptxSlides(null);
+    setCurrentSlideIndex(0);
   };
 
   const handleScanText = async (file: FileMetadata) => {
@@ -956,29 +1023,105 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               ) : previewCategory === "pdf" && previewBlobUrl ? (
                 <iframe src={`${previewBlobUrl}#view=FitH`} className="w-full h-full border-none bg-white rounded-xl" />
               ) : previewCategory === "office" && previewBlobUrl ? (
-                <div className="text-center p-8 max-w-md glass-frosted rounded-3xl border border-white/10 shadow-2xl flex flex-col items-center animate-in fade-in zoom-in-95 duration-200">
-                  <div className="w-24 h-24 rounded-3xl glass-frosted border border-white/15 flex items-center justify-center shadow-2xl mb-4">
-                    <FileText size={46} className="text-white" />
+                pptxSlides && pptxSlides.length > 0 ? (
+                  <div className="w-full h-full flex flex-col p-4 sm:p-8 max-w-4xl mx-auto overflow-hidden animate-in fade-in duration-200">
+                    {/* Slide Navigation Header */}
+                    <div className="flex items-center justify-between pb-3.5 border-b border-white/10 shrink-0 gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-3 py-1 rounded-full glass-clear text-xs font-mono text-white font-semibold border border-white/15">
+                          Slide {currentSlideIndex + 1} of {pptxSlides.length}
+                        </span>
+                        <span className="text-xs text-gray-400 hidden sm:inline font-mono">
+                          (Use ← → arrow keys to flip)
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setCurrentSlideIndex((prev) => Math.max(0, prev - 1))}
+                          disabled={currentSlideIndex === 0}
+                          className="p-2 rounded-xl glass-clear hover:glass-frosted text-white border border-white/15 disabled:opacity-30 transition-all"
+                          title="Previous Slide"
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <button
+                          onClick={() => setCurrentSlideIndex((prev) => Math.min(pptxSlides.length - 1, prev + 1))}
+                          disabled={currentSlideIndex === pptxSlides.length - 1}
+                          className="p-2 rounded-xl glass-clear hover:glass-frosted text-white border border-white/15 disabled:opacity-30 transition-all"
+                          title="Next Slide"
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Active Slide Presentation Canvas */}
+                    <div className="flex-1 w-full my-4 rounded-3xl glass-frosted border border-white/15 shadow-2xl p-6 sm:p-10 flex flex-col justify-start overflow-y-auto relative animate-in fade-in duration-150">
+                      <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10 shrink-0">
+                        <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-snug">
+                          {pptxSlides[currentSlideIndex].title}
+                        </h2>
+                        <span className="text-xs font-mono text-gray-500 font-bold shrink-0 ml-3">
+                          #{pptxSlides[currentSlideIndex].slideNumber}
+                        </span>
+                      </div>
+
+                      {pptxSlides[currentSlideIndex].paragraphs.length > 0 ? (
+                        <div className="space-y-3.5 mt-2 flex-1">
+                          {pptxSlides[currentSlideIndex].paragraphs.map((p, pIdx) => (
+                            <div key={pIdx} className="flex items-start gap-3 text-sm sm:text-base text-gray-200 leading-relaxed">
+                              <span className="w-2 h-2 rounded-full bg-amber-400 mt-2 shrink-0 shadow-[0_0_8px_rgba(251,191,36,0.6)]" />
+                              <span>{p}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex-1 flex flex-col items-center justify-center text-gray-400 text-xs gap-2 py-8">
+                          <FileText size={32} className="opacity-40" />
+                          <p>(Visual or title slide)</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Slide Dots / Quick Jump Strip */}
+                    <div className="flex items-center justify-center gap-1.5 overflow-x-auto py-2 shrink-0 max-w-full">
+                      {pptxSlides.map((slide, sIdx) => (
+                        <button
+                          key={sIdx}
+                          onClick={() => setCurrentSlideIndex(sIdx)}
+                          className={`h-2 rounded-full transition-all ${
+                            currentSlideIndex === sIdx ? "w-8 bg-white" : "w-2 bg-white/25 hover:bg-white/50"
+                          }`}
+                          title={`Jump to Slide ${sIdx + 1}`}
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <h2 className="text-lg font-bold mb-1 text-white">{previewFile.fileName}</h2>
-                  <div className="flex items-center gap-2 text-xs font-mono text-gray-400 mb-4">
-                    <span>{formatSize(previewFile.fileSize)}</span>
-                    <span className="px-2 py-0.5 glass-clear rounded-md text-amber-300 text-[10px] font-semibold uppercase tracking-wider">
-                      {previewFile.fileName.toLowerCase().endsWith(".ppt") || previewFile.fileName.toLowerCase().endsWith(".pptx") ? "PowerPoint Presentation" : "Office Document"}
-                    </span>
+                ) : (
+                  <div className="text-center p-8 max-w-md glass-frosted rounded-3xl border border-white/10 shadow-2xl flex flex-col items-center animate-in fade-in zoom-in-95 duration-200">
+                    <div className="w-24 h-24 rounded-3xl glass-frosted border border-white/15 flex items-center justify-center shadow-2xl mb-4">
+                      <FileText size={46} className="text-white" />
+                    </div>
+                    <h2 className="text-lg font-bold mb-1 text-white">{previewFile.fileName}</h2>
+                    <div className="flex items-center gap-2 text-xs font-mono text-gray-400 mb-4">
+                      <span>{formatSize(previewFile.fileSize)}</span>
+                      <span className="px-2 py-0.5 glass-clear rounded-md text-amber-300 text-[10px] font-semibold uppercase tracking-wider">
+                        {previewFile.fileName.toLowerCase().endsWith(".ppt") || previewFile.fileName.toLowerCase().endsWith(".pptx") ? "PowerPoint Presentation" : "Office Document"}
+                      </span>
+                    </div>
+                    <p className="text-gray-400 text-xs mb-6 max-w-xs leading-relaxed">
+                      PowerPoint presentations require native slide rendering software. You can download and open this deck directly in Microsoft PowerPoint, Keynote, or Google Slides.
+                    </p>
+                    <button 
+                      onClick={() => handleDownload(previewFile)} 
+                      disabled={downloadingFileId === previewFile.fileId}
+                      className="w-full py-2.5 bg-white hover:bg-gray-200 text-black font-bold text-xs rounded-xl shadow-lg shadow-white/10 transition-all flex items-center justify-center gap-2"
+                    >
+                      {downloadingFileId === previewFile.fileId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                      Download & Open Presentation
+                    </button>
                   </div>
-                  <p className="text-gray-400 text-xs mb-6 max-w-xs leading-relaxed">
-                    PowerPoint presentations require native slide rendering software. You can download and open this deck directly in Microsoft PowerPoint, Keynote, or Google Slides.
-                  </p>
-                  <button 
-                    onClick={() => handleDownload(previewFile)} 
-                    disabled={downloadingFileId === previewFile.fileId}
-                    className="w-full py-2.5 bg-white hover:bg-gray-200 text-black font-bold text-xs rounded-xl shadow-lg shadow-white/10 transition-all flex items-center justify-center gap-2"
-                  >
-                    {downloadingFileId === previewFile.fileId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                    Download & Open Presentation
-                  </button>
-                </div>
+                )
               ) : previewCategory === "text" && textPreviewContent !== null ? (
                 <div className="w-full h-full overflow-auto p-6 bg-black/80 relative">
                   <div className="flex justify-end mb-2 sticky top-0">
