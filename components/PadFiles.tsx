@@ -288,19 +288,77 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     return url;
   };
 
-  const getFileCategory = (type: string) => {
-    if (type.startsWith("image/")) return "image";
-    if (type.startsWith("audio/") || type.includes("mpeg") || type.includes("ogg") || type.includes("flac") || type.includes("wav")) return "audio";
-    if (type.startsWith("video/") || type.includes("mp4") || type.includes("webm") || type.includes("quicktime")) return "video";
-    if (type === "application/pdf") return "pdf";
-    if (type.includes("word") || type.includes("excel") || type.includes("powerpoint") || type.includes("presentation") || type.includes("spreadsheet")) return "office";
-    if (type.startsWith("text/") || type.includes("javascript") || type.includes("json") || type.includes("xml") || type.includes("yaml")) return "text";
-    if (type.includes("zip") || type.includes("tar") || type.includes("rar") || type.includes("7z") || type.includes("gz")) return "archive";
+  const getFileCategory = (type: string, fileName: string = "") => {
+    const ext = fileName ? fileName.split(".").pop()?.toLowerCase() || "" : "";
+    const lowerType = (type || "").toLowerCase();
+
+    // Image
+    if (lowerType.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "avif"].includes(ext)) {
+      return "image";
+    }
+    // Audio (MP3, WAV, M4A, AAC, OGG, FLAC, etc.)
+    if (
+      lowerType.startsWith("audio/") ||
+      lowerType.includes("mpeg") ||
+      lowerType.includes("ogg") ||
+      lowerType.includes("flac") ||
+      lowerType.includes("wav") ||
+      ["mp3", "wav", "m4a", "aac", "ogg", "flac", "wma", "opus"].includes(ext)
+    ) {
+      return "audio";
+    }
+    // Video (MP4, WebM, MOV, MKV, etc.)
+    if (
+      lowerType.startsWith("video/") ||
+      lowerType.includes("mp4") ||
+      lowerType.includes("webm") ||
+      lowerType.includes("quicktime") ||
+      ["mp4", "webm", "mov", "mkv", "avi", "m4v", "wmv", "flv"].includes(ext)
+    ) {
+      return "video";
+    }
+    // PDF
+    if (lowerType === "application/pdf" || ext === "pdf") {
+      return "pdf";
+    }
+    // Office & Presentations (PowerPoint, Word, Excel)
+    if (
+      lowerType.includes("word") ||
+      lowerType.includes("excel") ||
+      lowerType.includes("powerpoint") ||
+      lowerType.includes("presentation") ||
+      lowerType.includes("spreadsheet") ||
+      ["ppt", "pptx", "pps", "ppsx", "odp", "doc", "docx", "xls", "xlsx", "csv"].includes(ext)
+    ) {
+      return "office";
+    }
+    // Code & Text
+    if (
+      lowerType.startsWith("text/") ||
+      lowerType.includes("javascript") ||
+      lowerType.includes("json") ||
+      lowerType.includes("xml") ||
+      lowerType.includes("yaml") ||
+      ["txt", "md", "js", "ts", "tsx", "jsx", "html", "css", "json", "py", "sql", "sh", "yml", "yaml", "xml", "env", "log"].includes(ext)
+    ) {
+      return "text";
+    }
+    // Archive
+    if (
+      lowerType.includes("zip") ||
+      lowerType.includes("tar") ||
+      lowerType.includes("rar") ||
+      lowerType.includes("7z") ||
+      lowerType.includes("gz") ||
+      ["zip", "rar", "7z", "tar", "gz", "bz2"].includes(ext)
+    ) {
+      return "archive";
+    }
     return "other";
   };
 
-  const getFileIcon = (type: string) => {
-    const cat = getFileCategory(type);
+  const getFileIcon = (type: string, fileName: string = "") => {
+    const cat = getFileCategory(type, fileName);
     if (cat === "image") return <ImageIcon size={22} className="text-white/90" />;
     if (cat === "audio") return <Music size={22} className="text-white/90" />;
     if (cat === "video") return <Video size={22} className="text-white/90" />;
@@ -321,7 +379,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     setTextPreviewContent(null);
 
     try {
-      const category = getFileCategory(file.fileType);
+      const category = getFileCategory(file.fileType, file.fileName);
       const blobUrl = await fetchFileBlob(file);
 
       // Fast text fetch for code / plain text files
@@ -432,15 +490,15 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     return matchesSearch && matchesFavorite;
   });
 
-  const images = filteredFiles.filter((f) => getFileCategory(f.fileType) === "image");
-  const audios = filteredFiles.filter((f) => getFileCategory(f.fileType) === "audio");
-  const videos = filteredFiles.filter((f) => getFileCategory(f.fileType) === "video");
-  const documents = filteredFiles.filter((f) => ["pdf", "office", "text"].includes(getFileCategory(f.fileType)));
-  const archives = filteredFiles.filter((f) => ["archive", "other"].includes(getFileCategory(f.fileType)));
+  const images = filteredFiles.filter((f) => getFileCategory(f.fileType, f.fileName) === "image");
+  const audios = filteredFiles.filter((f) => getFileCategory(f.fileType, f.fileName) === "audio");
+  const videos = filteredFiles.filter((f) => getFileCategory(f.fileType, f.fileName) === "video");
+  const documents = filteredFiles.filter((f) => ["pdf", "office", "text"].includes(getFileCategory(f.fileType, f.fileName)));
+  const archives = filteredFiles.filter((f) => ["archive", "other"].includes(getFileCategory(f.fileType, f.fileName)));
 
   const activeCategoryFiles = filteredFiles.filter((f) => {
     if (selectedCategory === "all") return true;
-    const cat = getFileCategory(f.fileType);
+    const cat = getFileCategory(f.fileType, f.fileName);
     if (selectedCategory === "document") return ["pdf", "office", "text"].includes(cat);
     if (selectedCategory === "archive") return cat === "archive" || cat === "other";
     return cat === selectedCategory;
@@ -466,7 +524,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   };
 
   const FileListRow = ({ f }: { f: FileMetadata }) => {
-    const category = getFileCategory(f.fileType);
+    const category = getFileCategory(f.fileType, f.fileName);
     return (
       <div className="flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 py-3.5 items-start sm:items-center hover:bg-white/[0.04] transition-colors group border-b border-white/[0.06] last:border-b-0">
         {/* Name & Icon */}
@@ -475,7 +533,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
               <img src={f.downloadUrl} alt={f.fileName} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
             ) : (
-              getFileIcon(f.fileType)
+              getFileIcon(f.fileType, f.fileName)
             )}
           </div>
           <div className="min-w-0 flex-1">
@@ -541,7 +599,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   };
 
   const FileCard = ({ f }: { f: FileMetadata }) => {
-    const category = getFileCategory(f.fileType);
+    const category = getFileCategory(f.fileType, f.fileName);
     return (
       <div className="glass-frosted border border-white/12 rounded-2xl p-4.5 flex flex-col hover:shadow-2xl hover:border-white/30 transition-all duration-200 group relative overflow-hidden">
         <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
@@ -550,7 +608,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
               <img src={f.downloadUrl} alt={f.fileName} className="w-10 h-10 object-cover rounded-md" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
             ) : (
-              getFileIcon(f.fileType)
+              getFileIcon(f.fileType, f.fileName)
             )}
           </div>
           <div className="flex gap-1.5 items-center ml-2">
@@ -599,7 +657,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     );
   };
 
-  const previewCategory = previewFile ? getFileCategory(previewFile.fileType) : null;
+  const previewCategory = previewFile ? getFileCategory(previewFile.fileType, previewFile.fileName) : null;
 
   return (
     <div className="w-full flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
@@ -842,7 +900,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 <button onClick={handleClosePreview} className="p-2 -ml-2 rounded-full glass-clear hover:glass-frosted transition-colors flex items-center gap-1 font-semibold text-foreground text-xs" title="Close Preview (Esc)">
                   <ChevronLeft size={20} /> <span className="hidden sm:inline">Back</span>
                 </button>
-                <div className="p-2 glass-clear rounded-xl hidden sm:flex border border-white/10">{getFileIcon(previewFile.fileType)}</div>
+                <div className="p-2 glass-clear rounded-xl hidden sm:flex border border-white/10">{getFileIcon(previewFile.fileType, previewFile.fileName)}</div>
                 <div>
                   <h3 className="font-bold text-sm sm:text-base leading-tight line-clamp-1 text-white">{previewFile.fileName}</h3>
                   <p className="text-xs text-gray-400 font-mono mt-0.5">{formatSize(previewFile.fileSize)} • {previewFile.fileType}</p>
@@ -898,7 +956,29 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               ) : previewCategory === "pdf" && previewBlobUrl ? (
                 <iframe src={`${previewBlobUrl}#view=FitH`} className="w-full h-full border-none bg-white rounded-xl" />
               ) : previewCategory === "office" && previewBlobUrl ? (
-                <iframe src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(previewBlobUrl)}`} className="w-full h-full border-none bg-white rounded-xl" />
+                <div className="text-center p-8 max-w-md glass-frosted rounded-3xl border border-white/10 shadow-2xl flex flex-col items-center animate-in fade-in zoom-in-95 duration-200">
+                  <div className="w-24 h-24 rounded-3xl glass-frosted border border-white/15 flex items-center justify-center shadow-2xl mb-4">
+                    <FileText size={46} className="text-white" />
+                  </div>
+                  <h2 className="text-lg font-bold mb-1 text-white">{previewFile.fileName}</h2>
+                  <div className="flex items-center gap-2 text-xs font-mono text-gray-400 mb-4">
+                    <span>{formatSize(previewFile.fileSize)}</span>
+                    <span className="px-2 py-0.5 glass-clear rounded-md text-amber-300 text-[10px] font-semibold uppercase tracking-wider">
+                      {previewFile.fileName.toLowerCase().endsWith(".ppt") || previewFile.fileName.toLowerCase().endsWith(".pptx") ? "PowerPoint Presentation" : "Office Document"}
+                    </span>
+                  </div>
+                  <p className="text-gray-400 text-xs mb-6 max-w-xs leading-relaxed">
+                    PowerPoint presentations require native slide rendering software. You can download and open this deck directly in Microsoft PowerPoint, Keynote, or Google Slides.
+                  </p>
+                  <button 
+                    onClick={() => handleDownload(previewFile)} 
+                    disabled={downloadingFileId === previewFile.fileId}
+                    className="w-full py-2.5 bg-white hover:bg-gray-200 text-black font-bold text-xs rounded-xl shadow-lg shadow-white/10 transition-all flex items-center justify-center gap-2"
+                  >
+                    {downloadingFileId === previewFile.fileId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                    Download & Open Presentation
+                  </button>
+                </div>
               ) : previewCategory === "text" && textPreviewContent !== null ? (
                 <div className="w-full h-full overflow-auto p-6 bg-black/80 relative">
                   <div className="flex justify-end mb-2 sticky top-0">
