@@ -4,62 +4,27 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, FileArchive, Search, Folder, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
 import { useToast } from "@/hooks/useToast";
 import PromptModal from "@/components/ui/PromptModal";
 import Tesseract from "tesseract.js";
 import JSZip from "jszip";
-
-// 700KB per chunk — safely under Firestore's 1MB document limit
-const CHUNK_SIZE = 700 * 1024;
-// Max file size: 20MB (29 chunks max)
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
-// Number of concurrent chunk uploads to maximize throughput
-const UPLOAD_CONCURRENCY = 4;
-
-type FileMetadata = {
-  fileId: string;
-  padId: string;
-  fileName: string;
-  fileType: string;
-  fileSize: number;
-  uploadedAt: string;
-  storagePath: string;
-  downloadUrl: string;
-  isEncrypted: boolean;
-  isBurnAfterRead: boolean;
-  totalViews: number;
-  totalDownloads: number;
-  isFavorite?: boolean;
-  tags?: string[];
-  chunkCount?: number;
-};
-
-/** High-speed buffered base64 encoder — 100x faster than 1-byte concatenation */
-function uint8ToBase64(bytes: Uint8Array): string {
-  const CHUNK_BATCH = 0x8000; // 32768 bytes
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += CHUNK_BATCH) {
-    binary += String.fromCharCode.apply(
-      null,
-      bytes.subarray(i, i + CHUNK_BATCH) as unknown as number[]
-    );
-  }
-  return btoa(binary);
-}
-
-/** Direct high-speed base64 to typed array decoder */
-function base64ToUint8(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
+import {
+  CHUNK_SIZE,
+  MAX_FILE_SIZE,
+  FileMetadata,
+  SharedFileLink,
+  PptxSlide,
+  uint8ToBase64,
+  base64ToUint8,
+  formatSize,
+  getFileCategory,
+  parsePptxSlides,
+  hashPasscode,
+  triggerBrowserDownload,
+} from "@/lib/fileUtils";
 
 export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: boolean }) {
   const [files, setFiles] = useState<FileMetadata[]>([]);
@@ -77,10 +42,26 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrResultText, setOcrResultText] = useState<string | null>(null);
   const [textPreviewContent, setTextPreviewContent] = useState<string | null>(null);
-  const [pptxSlides, setPptxSlides] = useState<{ slideNumber: number; title: string; paragraphs: string[] }[] | null>(null);
+  const [pptxSlides, setPptxSlides] = useState<PptxSlide[] | null>(null);
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [previewProgress, setPreviewProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
+
+  // Multi-select & ZIP bundle state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  const [zipDownloading, setZipDownloading] = useState(false);
+
+  // Share modal & Active Links Manager state
+  const [shareTarget, setShareTarget] = useState<FileMetadata[] | null>(null);
+  const [shareExpiry, setShareExpiry] = useState<"10m" | "1h" | "24h" | "7d" | "never">("24h");
+  const [shareMaxViews, setShareMaxViews] = useState<number | null>(1);
+  const [sharePasscode, setSharePasscode] = useState("");
+  const [generatedShareUrl, setGeneratedShareUrl] = useState<string | null>(null);
+  const [creatingShareLink, setCreatingShareLink] = useState(false);
+  const [sharedLinks, setSharedLinks] = useState<SharedFileLink[]>([]);
+  const [showLinksManager, setShowLinksManager] = useState(false);
+  const [canNativeShare, setCanNativeShare] = useState(false);
 
   // In-memory instant blob cache (0ms subsequent loads)
   const blobCache = useRef<Map<string, string>>(new Map());
@@ -89,10 +70,24 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const { toast } = useToast();
 
   useEffect(() => {
+    setCanNativeShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
+  }, []);
+
+  useEffect(() => {
     const q = query(collection(db, "files"), where("padId", "==", slug));
     const unsubscribe = onSnapshot(q, (snap) => {
       const fetched = snap.docs.map((d) => d.data() as FileMetadata);
       setFiles(fetched.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()));
+    });
+    return unsubscribe;
+  }, [slug]);
+
+  // Listen to active shared links for this pad
+  useEffect(() => {
+    const q = query(collection(db, "oneTimeFileLinks"), where("padId", "==", slug));
+    const unsubscribe = onSnapshot(q, (snap) => {
+      const fetched = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SharedFileLink, "id">) }));
+      setSharedLinks(fetched.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
     });
     return unsubscribe;
   }, [slug]);
@@ -311,75 +306,6 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     return url;
   };
 
-  const getFileCategory = (type: string, fileName: string = "") => {
-    const ext = fileName ? fileName.split(".").pop()?.toLowerCase() || "" : "";
-    const lowerType = (type || "").toLowerCase();
-
-    // Image
-    if (lowerType.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "avif"].includes(ext)) {
-      return "image";
-    }
-    // Audio (MP3, WAV, M4A, AAC, OGG, FLAC, etc.)
-    if (
-      lowerType.startsWith("audio/") ||
-      lowerType.includes("mpeg") ||
-      lowerType.includes("ogg") ||
-      lowerType.includes("flac") ||
-      lowerType.includes("wav") ||
-      ["mp3", "wav", "m4a", "aac", "ogg", "flac", "wma", "opus"].includes(ext)
-    ) {
-      return "audio";
-    }
-    // Video (MP4, WebM, MOV, MKV, etc.)
-    if (
-      lowerType.startsWith("video/") ||
-      lowerType.includes("mp4") ||
-      lowerType.includes("webm") ||
-      lowerType.includes("quicktime") ||
-      ["mp4", "webm", "mov", "mkv", "avi", "m4v", "wmv", "flv"].includes(ext)
-    ) {
-      return "video";
-    }
-    // PDF
-    if (lowerType === "application/pdf" || ext === "pdf") {
-      return "pdf";
-    }
-    // Office & Presentations (PowerPoint, Word, Excel)
-    if (
-      lowerType.includes("word") ||
-      lowerType.includes("excel") ||
-      lowerType.includes("powerpoint") ||
-      lowerType.includes("presentation") ||
-      lowerType.includes("spreadsheet") ||
-      ["ppt", "pptx", "pps", "ppsx", "odp", "doc", "docx", "xls", "xlsx", "csv"].includes(ext)
-    ) {
-      return "office";
-    }
-    // Code & Text
-    if (
-      lowerType.startsWith("text/") ||
-      lowerType.includes("javascript") ||
-      lowerType.includes("json") ||
-      lowerType.includes("xml") ||
-      lowerType.includes("yaml") ||
-      ["txt", "md", "js", "ts", "tsx", "jsx", "html", "css", "json", "py", "sql", "sh", "yml", "yaml", "xml", "env", "log"].includes(ext)
-    ) {
-      return "text";
-    }
-    // Archive
-    if (
-      lowerType.includes("zip") ||
-      lowerType.includes("tar") ||
-      lowerType.includes("rar") ||
-      lowerType.includes("7z") ||
-      lowerType.includes("gz") ||
-      ["zip", "rar", "7z", "tar", "gz", "bz2"].includes(ext)
-    ) {
-      return "archive";
-    }
-    return "other";
-  };
-
   const getFileIcon = (type: string, fileName: string = "") => {
     const cat = getFileCategory(type, fileName);
     if (cat === "image") return <ImageIcon size={22} className="text-white/90" />;
@@ -429,55 +355,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       // Client-side PPTX slide extraction
       if (file.fileName.toLowerCase().endsWith(".pptx")) {
-        try {
-          const response = await fetch(blobUrl);
-          const arrayBuffer = await response.arrayBuffer();
-          const zip = await JSZip.loadAsync(arrayBuffer);
-
-          const slideFileNames = Object.keys(zip.files).filter((name) =>
-            /^ppt\/slides\/slide[0-9]+\.xml$/.test(name)
-          );
-
-          slideFileNames.sort((a, b) => {
-            const numA = parseInt(a.replace(/[^0-9]/g, ""), 10) || 0;
-            const numB = parseInt(b.replace(/[^0-9]/g, ""), 10) || 0;
-            return numA - numB;
-          });
-
-          if (slideFileNames.length > 0) {
-            const parser = new DOMParser();
-            const parsedSlides: { slideNumber: number; title: string; paragraphs: string[] }[] = [];
-
-            for (let i = 0; i < slideFileNames.length; i++) {
-              const xmlContent = await zip.files[slideFileNames[i]].async("text");
-              const xmlDoc = parser.parseFromString(xmlContent, "text/xml");
-              const pNodes = Array.from(xmlDoc.getElementsByTagNameNS("*", "p"));
-              const paragraphs: string[] = [];
-
-              pNodes.forEach((p) => {
-                const tNodes = Array.from(p.getElementsByTagNameNS("*", "t"));
-                const pText = tNodes.map((t) => t.textContent || "").join("").trim();
-                if (pText && !paragraphs.includes(pText)) {
-                  paragraphs.push(pText);
-                }
-              });
-
-              const title = paragraphs.length > 0 ? paragraphs[0] : `Slide ${i + 1}`;
-              const content = paragraphs.length > 1 ? paragraphs.slice(1) : [];
-
-              parsedSlides.push({
-                slideNumber: i + 1,
-                title,
-                paragraphs: content
-              });
-            }
-
-            setPptxSlides(parsedSlides);
-          }
-        } catch (err) {
-          console.warn("PPTX slide extraction fallback", err);
-          setPptxSlides(null);
-        }
+        const slides = await parsePptxSlides(blobUrl);
+        setPptxSlides(slides);
       }
 
       // Non-blocking fire-and-forget stats increment
@@ -570,10 +449,152 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     await setDoc(doc(db, "files", file.fileId), { ...file, tags: updatedTags }, { merge: true });
   };
 
-  const formatSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  const openShareModal = (targetFiles: FileMetadata[]) => {
+    setShareTarget(targetFiles);
+    setShareExpiry("24h");
+    setShareMaxViews(1);
+    setSharePasscode("");
+    setGeneratedShareUrl(null);
+  };
+
+  const handleCreateShareLink = async () => {
+    if (!shareTarget || shareTarget.length === 0) return;
+    setCreatingShareLink(true);
+    try {
+      const id = Math.random().toString(36).substring(2, 11);
+      const now = Date.now();
+      const expiryMsMap: Record<string, number> = {
+        "10m": 10 * 60 * 1000,
+        "1h": 60 * 60 * 1000,
+        "24h": 24 * 60 * 60 * 1000,
+        "7d": 7 * 24 * 60 * 60 * 1000,
+      };
+      const expiresAt =
+        shareExpiry === "never" ? null : new Date(now + expiryMsMap[shareExpiry]).toISOString();
+      const passcodeHash = sharePasscode.trim() ? await hashPasscode(sharePasscode) : null;
+
+      const isBundle = shareTarget.length > 1;
+      const linkDoc: SharedFileLink = {
+        id,
+        padId: slug,
+        fileId: isBundle ? undefined : shareTarget[0].fileId,
+        fileIds: isBundle ? shareTarget.map((f) => f.fileId) : undefined,
+        fileName: isBundle
+          ? `${shareTarget.length} files bundle`
+          : shareTarget[0].fileName,
+        createdAt: new Date(now).toISOString(),
+        expiresAt,
+        maxViews: shareMaxViews,
+        views: 0,
+        used: false,
+        revoked: false,
+        passcodeHash,
+      };
+
+      // Strip undefined fields for Firestore
+      const cleanDoc = Object.fromEntries(
+        Object.entries(linkDoc).filter(([, v]) => v !== undefined)
+      );
+      await setDoc(doc(db, "oneTimeFileLinks", id), cleanDoc);
+
+      const url = `${window.location.origin}/file/${id}`;
+      setGeneratedShareUrl(url);
+      navigator.clipboard.writeText(url).catch(() => {});
+      toast("Share link created & copied!", "success");
+    } catch (e: any) {
+      toast("Failed to create share link: " + (e?.message || "Unknown error"), "error");
+    } finally {
+      setCreatingShareLink(false);
+    }
+  };
+
+  const handleNativeShare = async (url: string, title: string, singleFile?: FileMetadata) => {
+    if (!navigator.share) return;
+    try {
+      if (singleFile && blobCache.current.has(singleFile.fileId)) {
+        const cachedUrl = blobCache.current.get(singleFile.fileId)!;
+        const resp = await fetch(cachedUrl);
+        const blob = await resp.blob();
+        const fileObj = new File([blob], singleFile.fileName, {
+          type: singleFile.fileType || "application/octet-stream",
+        });
+        if (navigator.canShare?.({ files: [fileObj] })) {
+          await navigator.share({ title, text: "Shared via PadX", files: [fileObj] });
+          return;
+        }
+      }
+      await navigator.share({ title, text: "Open this secure file on PadX", url });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
+
+  const handleDownloadZip = async (targetFiles: FileMetadata[]) => {
+    if (targetFiles.length === 0) return;
+    setZipDownloading(true);
+    try {
+      const zip = new JSZip();
+      for (const f of targetFiles) {
+        const url = await fetchFileBlob(f);
+        const resp = await fetch(url);
+        const blob = await resp.blob();
+        zip.file(f.fileName, blob);
+      }
+      const zipBlob = await zip.generateAsync({ type: "blob" });
+      const zipUrl = window.URL.createObjectURL(zipBlob);
+      triggerBrowserDownload(zipUrl, `${slug}-files.zip`);
+      setTimeout(() => window.URL.revokeObjectURL(zipUrl), 10000);
+      toast(`Downloaded ${targetFiles.length} files as ZIP!`, "success");
+    } catch (e: any) {
+      toast("ZIP download failed: " + (e?.message || "Try again"), "error");
+    } finally {
+      setZipDownloading(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedFileIds.length === 0) return;
+    const confirmed = await confirm({
+      title: "Delete Selected Files",
+      message: `Permanently delete ${selectedFileIds.length} selected file(s)?`,
+    });
+    if (!confirmed) return;
+
+    const toDelete = files.filter((f) => selectedFileIds.includes(f.fileId));
+    for (const file of toDelete) {
+      if (blobCache.current.has(file.fileId)) {
+        const url = blobCache.current.get(file.fileId)!;
+        if (url.startsWith("blob:")) window.URL.revokeObjectURL(url);
+        blobCache.current.delete(file.fileId);
+      }
+      if (file.chunkCount) {
+        await Promise.all(
+          Array.from({ length: file.chunkCount }, (_, i) =>
+            deleteDoc(doc(db, "files", file.fileId, "chunks", i.toString()))
+          )
+        );
+      }
+      await deleteDoc(doc(db, "files", file.fileId));
+    }
+    setSelectedFileIds([]);
+    setSelectionMode(false);
+    toast(`Deleted ${toDelete.length} file(s).`, "success");
+  };
+
+  const toggleFileSelection = (fileId: string) => {
+    setSelectedFileIds((prev) =>
+      prev.includes(fileId) ? prev.filter((id) => id !== fileId) : [...prev, fileId]
+    );
+  };
+
+  const handleRevokeLink = async (link: SharedFileLink) => {
+    await setDoc(doc(db, "oneTimeFileLinks", link.id), { ...link, revoked: true }, { merge: true });
+    toast("Share link revoked.", "success");
+  };
+
+  const handleDeleteLink = async (linkId: string) => {
+    await deleteDoc(doc(db, "oneTimeFileLinks", linkId));
+    toast("Share link removed.", "success");
   };
 
   const filteredFiles = files.filter((f) => {
@@ -617,10 +638,25 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
   const FileListRow = ({ f }: { f: FileMetadata }) => {
     const category = getFileCategory(f.fileType, f.fileName);
+    const isSelected = selectedFileIds.includes(f.fileId);
     return (
-      <div className="flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 py-3.5 items-start sm:items-center hover:bg-white/[0.04] transition-colors group border-b border-white/[0.06] last:border-b-0">
+      <div
+        onClick={() => selectionMode && toggleFileSelection(f.fileId)}
+        className={`flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 py-3.5 items-start sm:items-center transition-colors group border-b border-white/[0.06] last:border-b-0 ${
+          selectionMode ? "cursor-pointer" : ""
+        } ${isSelected ? "bg-white/10" : "hover:bg-white/[0.04]"}`}
+      >
         {/* Name & Icon */}
         <div className="sm:col-span-5 flex items-center gap-3 w-full min-w-0">
+          {selectionMode && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); toggleFileSelection(f.fileId); }}
+              className="text-white shrink-0"
+            >
+              {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-gray-400" />}
+            </button>
+          )}
           <div className="w-9 h-9 rounded-xl glass-clear flex items-center justify-center shrink-0 border border-white/10 overflow-hidden">
             {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
               <img src={f.downloadUrl} alt={f.fileName} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
@@ -630,7 +666,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm text-foreground truncate cursor-pointer hover:text-white transition-colors" onClick={() => handlePreview(f)} title={f.fileName}>
+              <span className="font-semibold text-sm text-foreground truncate cursor-pointer hover:text-white transition-colors" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>
                 {f.fileName}
               </span>
               {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-white shrink-0" /></span>}
@@ -663,7 +699,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         </div>
 
         {/* Action Buttons */}
-        <div className="sm:col-span-3 flex items-center justify-end gap-1.5 w-full sm:w-auto mt-2 sm:mt-0">
+        <div className="sm:col-span-3 flex items-center justify-end gap-1.5 w-full sm:w-auto mt-2 sm:mt-0" onClick={(e) => e.stopPropagation()}>
           <button 
             onClick={() => handlePreview(f)} 
             disabled={previewLoading === f.fileId} 
@@ -672,6 +708,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           >
             {previewLoading === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
             <span>{previewLoading === f.fileId ? "Loading..." : "Preview"}</span>
+          </button>
+          <button onClick={() => openShareModal([f])} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-white transition-colors border border-white/10" title="Share File">
+            <Share2 size={13} />
           </button>
           <button onClick={() => handleDownload(f)} disabled={downloadingFileId === f.fileId} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-white transition-colors border border-white/10 disabled:opacity-50" title="Download">
             {downloadingFileId === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Download size={14} />}
@@ -692,18 +731,35 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
   const FileCard = ({ f }: { f: FileMetadata }) => {
     const category = getFileCategory(f.fileType, f.fileName);
+    const isSelected = selectedFileIds.includes(f.fileId);
     return (
-      <div className="glass-frosted border border-white/12 rounded-2xl p-4.5 flex flex-col hover:shadow-2xl hover:border-white/30 transition-all duration-200 group relative overflow-hidden">
+      <div
+        onClick={() => selectionMode && toggleFileSelection(f.fileId)}
+        className={`glass-frosted border rounded-2xl p-4.5 flex flex-col hover:shadow-2xl transition-all duration-200 group relative overflow-hidden ${
+          selectionMode ? "cursor-pointer" : ""
+        } ${isSelected ? "border-white/60 bg-white/10" : "border-white/12 hover:border-white/30"}`}
+      >
         <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
         <div className="flex items-start justify-between mb-3">
-          <div className="p-2.5 glass-clear rounded-xl overflow-hidden flex items-center justify-center w-11 h-11 shrink-0 border border-white/10">
-            {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
-              <img src={f.downloadUrl} alt={f.fileName} className="w-10 h-10 object-cover rounded-md" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
-            ) : (
-              getFileIcon(f.fileType, f.fileName)
+          <div className="flex items-center gap-2.5">
+            {selectionMode && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); toggleFileSelection(f.fileId); }}
+                className="text-white shrink-0"
+              >
+                {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-gray-400" />}
+              </button>
             )}
+            <div className="p-2.5 glass-clear rounded-xl overflow-hidden flex items-center justify-center w-11 h-11 shrink-0 border border-white/10">
+              {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
+                <img src={f.downloadUrl} alt={f.fileName} className="w-10 h-10 object-cover rounded-md" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+              ) : (
+                getFileIcon(f.fileType, f.fileName)
+              )}
+            </div>
           </div>
-          <div className="flex gap-1.5 items-center ml-2">
+          <div className="flex gap-1.5 items-center ml-2" onClick={(e) => e.stopPropagation()}>
             {getCategoryBadge(category)}
             {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-white" /></span>}
             {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-400" /></span>}
@@ -713,7 +769,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             </button>
           </div>
         </div>
-        <h4 className="font-semibold text-sm line-clamp-1 break-all mb-1 text-foreground cursor-pointer hover:text-white transition-colors" onClick={() => handlePreview(f)} title={f.fileName}>{f.fileName}</h4>
+        <h4 className="font-semibold text-sm line-clamp-1 break-all mb-1 text-foreground cursor-pointer hover:text-white transition-colors" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>{f.fileName}</h4>
 
         <div className="flex flex-wrap gap-1 mb-2 min-h-[20px]">
           {f.tags?.map((t) => (
@@ -726,7 +782,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
         <p className="text-xs text-gray-400 mb-3.5 font-mono">{formatSize(f.fileSize)} • {formatDistanceToNow(new Date(f.uploadedAt))} ago</p>
 
-        <div className="mt-auto flex items-center gap-1.5 pt-2.5 border-t border-white/10">
+        <div className="mt-auto flex items-center gap-1.5 pt-2.5 border-t border-white/10" onClick={(e) => e.stopPropagation()}>
           <button 
             onClick={() => handlePreview(f)} 
             disabled={previewLoading === f.fileId} 
@@ -734,6 +790,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           >
             {previewLoading === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
             <span>{previewLoading === f.fileId ? "Loading..." : "Preview"}</span>
+          </button>
+          <button onClick={() => openShareModal([f])} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-foreground transition-colors border border-white/10" title="Share File">
+            <Share2 size={13} />
           </button>
           <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-foreground transition-colors border border-white/10" title="Add Tag">
             <Tag size={13} />
@@ -855,9 +914,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       {/* Category Pills & View Switcher */}
       {files.length > 0 && (
         <div className="w-full flex flex-col gap-3.5">
-          {/* Search bar & Favorites toggle */}
-          <div className="w-full flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
+          {/* Search bar & Favorites / Select / Links */}
+          <div className="w-full flex flex-wrap sm:flex-nowrap gap-2.5">
+            <div className="relative flex-1 min-w-[200px]">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={17} />
               <input 
                 value={search} 
@@ -868,7 +927,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             </div>
             <button 
               onClick={() => setShowFavoritesOnly(!showFavoritesOnly)} 
-              className={`px-4 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition-all ${
+              className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition-all ${
                 showFavoritesOnly 
                   ? "bg-yellow-500/15 border-yellow-400 text-yellow-400 shadow-sm" 
                   : "glass-frosted border-white/15 text-gray-400 hover:text-white"
@@ -876,7 +935,73 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             >
               <Star size={14} className={showFavoritesOnly ? "fill-current" : ""} /> Starred ({files.filter(f => f.isFavorite).length})
             </button>
+            <button
+              onClick={() => {
+                setSelectionMode(!selectionMode);
+                if (selectionMode) setSelectedFileIds([]);
+              }}
+              className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition-all ${
+                selectionMode
+                  ? "bg-white/20 border-white text-white shadow-sm"
+                  : "glass-frosted border-white/15 text-gray-400 hover:text-white"
+              }`}
+            >
+              <CheckSquare size={14} /> {selectionMode ? "Done" : "Select"}
+            </button>
+            <button
+              onClick={() => setShowLinksManager(true)}
+              className="px-3.5 py-2.5 rounded-2xl glass-frosted border border-white/15 text-gray-300 hover:text-white hover:border-white/35 flex items-center justify-center gap-2 text-xs font-semibold transition-all"
+            >
+              <Link2 size={14} /> Links ({sharedLinks.filter((l) => !l.revoked).length})
+            </button>
           </div>
+
+          {/* Multi-Select Batch Action Bar */}
+          {selectionMode && (
+            <div className="w-full glass-frosted border border-white/25 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-bold text-white">
+                  {selectedFileIds.length} selected
+                </span>
+                <button
+                  onClick={() => {
+                    if (selectedFileIds.length === activeCategoryFiles.length) {
+                      setSelectedFileIds([]);
+                    } else {
+                      setSelectedFileIds(activeCategoryFiles.map((f) => f.fileId));
+                    }
+                  }}
+                  className="text-xs font-semibold text-gray-300 hover:text-white underline"
+                >
+                  {selectedFileIds.length === activeCategoryFiles.length ? "Deselect All" : "Select All"}
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  disabled={selectedFileIds.length === 0 || zipDownloading}
+                  onClick={() => handleDownloadZip(files.filter((f) => selectedFileIds.includes(f.fileId)))}
+                  className="px-3.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                >
+                  {zipDownloading ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />}
+                  Download ZIP
+                </button>
+                <button
+                  disabled={selectedFileIds.length === 0}
+                  onClick={() => openShareModal(files.filter((f) => selectedFileIds.includes(f.fileId)))}
+                  className="px-3.5 py-1.5 rounded-xl bg-white text-black hover:bg-gray-200 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                >
+                  <Share2 size={13} /> Share Bundle
+                </button>
+                <button
+                  disabled={selectedFileIds.length === 0}
+                  onClick={handleBulkDelete}
+                  className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/25 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                >
+                  <Trash size={13} /> Delete
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Filter Pills & View Mode Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
@@ -999,15 +1124,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 </div>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-                {/* One-time share link */}
-                <button onClick={async () => {
-                  const id = Math.random().toString(36).substring(2, 10);
-                  await setDoc(doc(db, "oneTimeFileLinks", id), { fileId: previewFile.fileId, used: false, createdAt: new Date().toISOString() });
-                  const url = `${window.location.origin}/file/${id}`;
-                  navigator.clipboard.writeText(url);
-                  toast("One-time file link copied to clipboard!", "success");
-                }} className="px-3 py-1.5 glass-clear hover:glass-frosted text-white border border-white/15 rounded-xl transition-all flex items-center gap-1.5 text-xs font-semibold shrink-0">
-                  <Download size={13} /> <span className="hidden sm:inline">Share 1-Time</span>
+                {/* Smart Share Modal */}
+                <button onClick={() => openShareModal([previewFile])} className="px-3 py-1.5 glass-clear hover:glass-frosted text-white border border-white/15 rounded-xl transition-all flex items-center gap-1.5 text-xs font-semibold shrink-0">
+                  <Share2 size={13} /> <span className="hidden sm:inline">Share</span>
                 </button>
                 {/* OCR text extractor for images */}
                 {previewCategory === "image" && (
@@ -1230,6 +1349,283 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             </div>
             <div className="flex-1 p-5 overflow-y-auto bg-black/40">
               <textarea value={ocrResultText} readOnly className="w-full h-full min-h-[380px] p-4 bg-transparent border-none outline-none resize-none text-sm leading-relaxed font-mono text-gray-200" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Smart Share Modal */}
+      {shareTarget && (
+        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-md glass-frosted border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl glass-clear border border-white/15">
+                  <Share2 size={18} className="text-white" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    {shareTarget.length > 1 ? `Share ${shareTarget.length} Files` : "Share File"}
+                  </h3>
+                  <p className="text-xs text-gray-400 truncate max-w-[240px]">
+                    {shareTarget.length > 1
+                      ? shareTarget.map((f) => f.fileName).join(", ")
+                      : shareTarget[0].fileName}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShareTarget(null)}
+                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-gray-400 hover:text-white transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {!generatedShareUrl ? (
+              <>
+                {/* Expiry Selector */}
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                    <Clock size={12} /> Link Expiration
+                  </label>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {(["10m", "1h", "24h", "7d", "never"] as const).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setShareExpiry(opt)}
+                        className={`py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                          shareExpiry === opt
+                            ? "bg-white text-black border-white"
+                            : "glass-clear border-white/15 text-gray-300 hover:text-white"
+                        }`}
+                      >
+                        {opt === "never" ? "Never" : opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* View Limit Selector */}
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                    <Eye size={12} /> View / Download Limit
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { label: "1 (Burn)", value: 1 },
+                      { label: "5 Views", value: 5 },
+                      { label: "10 Views", value: 10 },
+                      { label: "Unlimited", value: null },
+                    ].map((opt) => (
+                      <button
+                        key={String(opt.value)}
+                        type="button"
+                        onClick={() => setShareMaxViews(opt.value)}
+                        className={`py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                          shareMaxViews === opt.value
+                            ? "bg-white text-black border-white"
+                            : "glass-clear border-white/15 text-gray-300 hover:text-white"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Optional Passcode */}
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                    <Lock size={12} /> Passcode Protection (Optional)
+                  </label>
+                  <input
+                    type="password"
+                    value={sharePasscode}
+                    onChange={(e) => setSharePasscode(e.target.value)}
+                    placeholder="Leave empty for no passcode"
+                    className="w-full px-3.5 py-2 rounded-xl glass-clear border border-white/15 focus:border-white/40 outline-none text-xs text-white placeholder:text-gray-500"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2 pt-1">
+                  <button
+                    onClick={handleCreateShareLink}
+                    disabled={creatingShareLink}
+                    className="w-full py-2.5 rounded-xl bg-white hover:bg-gray-200 text-black font-bold text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {creatingShareLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
+                    Create & Copy Share Link
+                  </button>
+                  {canNativeShare && shareTarget.length === 1 && (
+                    <button
+                      onClick={() =>
+                        handleNativeShare(
+                          window.location.href,
+                          shareTarget[0].fileName,
+                          shareTarget[0]
+                        )
+                      }
+                      className="w-full py-2 rounded-xl glass-clear hover:glass-frosted border border-white/15 text-white font-semibold text-xs transition-all flex items-center justify-center gap-2"
+                    >
+                      <Share2 size={14} /> Share File Directly via App...
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col gap-3 pt-1">
+                <div className="p-3 rounded-xl glass-clear border border-white/15 flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono text-white truncate">{generatedShareUrl}</span>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(generatedShareUrl);
+                      toast("Copied link!", "success");
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white text-black text-xs font-bold shrink-0 flex items-center gap-1"
+                  >
+                    <Copy size={12} /> Copy
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  {canNativeShare && (
+                    <button
+                      onClick={() =>
+                        handleNativeShare(
+                          generatedShareUrl,
+                          shareTarget.length > 1 ? `${shareTarget.length} files` : shareTarget[0].fileName
+                        )
+                      }
+                      className="flex-1 py-2.5 rounded-xl glass-clear hover:glass-frosted border border-white/15 text-white font-semibold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <Share2 size={14} /> Share via App...
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShareTarget(null)}
+                    className="flex-1 py-2.5 rounded-xl bg-white text-black font-bold text-xs"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Active Links & Revoke Manager Modal */}
+      {showLinksManager && (
+        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted border border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Link2 size={18} className="text-white" />
+                <h3 className="text-base font-bold text-white">Active Share Links</h3>
+              </div>
+              <button
+                onClick={() => setShowLinksManager(false)}
+                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-gray-400 hover:text-white transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {sharedLinks.length === 0 ? (
+                <div className="text-center py-12 text-gray-400 text-xs">
+                  No shared links created for this pad yet. Click the Share icon on any file to create one.
+                </div>
+              ) : (
+                sharedLinks.map((link) => {
+                  const isExpired = link.expiresAt ? new Date(link.expiresAt).getTime() < Date.now() : false;
+                  const effectiveMax = link.maxViews !== undefined ? link.maxViews : 1;
+                  const usedViews = link.views ?? (link.used ? 1 : 0);
+                  const isMaxed = effectiveMax !== null && usedViews >= effectiveMax;
+                  const isInactive = link.revoked || isExpired || isMaxed;
+                  const fullUrl = typeof window !== "undefined" ? `${window.location.origin}/file/${link.id}` : `/file/${link.id}`;
+
+                  return (
+                    <div
+                      key={link.id}
+                      className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isInactive
+                          ? "glass-clear border-white/5 opacity-60"
+                          : "glass-clear border-white/15"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white truncate">
+                            {link.fileName || "Shared File"}
+                          </span>
+                          {link.passcodeHash && <Lock size={11} className="text-white/70 shrink-0" />}
+                          {link.revoked ? (
+                            <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 text-[10px] font-bold">
+                              Revoked
+                            </span>
+                          ) : isExpired ? (
+                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-gray-400 text-[10px] font-bold">
+                              Expired
+                            </span>
+                          ) : isMaxed ? (
+                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-gray-400 text-[10px] font-bold">
+                              Limit Reached
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-white/15 text-white text-[10px] font-bold">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-gray-400 mt-1">
+                          <span>
+                            {usedViews}/{effectiveMax === null ? "∞" : effectiveMax} views
+                          </span>
+                          <span>•</span>
+                          <span>
+                            {link.expiresAt
+                              ? isExpired
+                                ? "Expired"
+                                : `Expires in ${formatDistanceToNow(new Date(link.expiresAt))}`
+                              : "No expiry"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isInactive && (
+                          <>
+                            <button
+                              onClick={() => {
+                                navigator.clipboard.writeText(fullUrl);
+                                toast("Link copied!", "success");
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl glass-frosted border border-white/15 text-xs font-semibold text-white flex items-center gap-1"
+                            >
+                              <Copy size={12} /> Copy
+                            </button>
+                            <button
+                              onClick={() => handleRevokeLink(link)}
+                              className="px-2.5 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-xs font-semibold flex items-center gap-1"
+                            >
+                              <Ban size={12} /> Revoke
+                            </button>
+                          </>
+                        )}
+                        <button
+                          onClick={() => handleDeleteLink(link.id)}
+                          className="p-1.5 rounded-xl glass-clear hover:bg-red-500/20 text-gray-400 hover:text-red-400 border border-white/10"
+                          title="Remove from list"
+                        >
+                          <Trash size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
