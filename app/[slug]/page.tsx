@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { doc, onSnapshot, setDoc, getDoc, deleteDoc } from "firebase/firestore";
-import { FileText, Search, Shield, Clock, Unlock, Lock, EyeOff, Save, Key, User, ArrowLeft, Trash, Eye, Ghost, Settings, ChevronLeft, Play, X, Share2, UploadCloud, Sun, Moon, Copy, CheckSquare, Clipboard, ChevronDown, FileCode } from "lucide-react";
+import { FileText, Search, Shield, Clock, Unlock, Lock, EyeOff, Save, Key, User, ArrowLeft, Trash, Eye, Ghost, Settings, ChevronLeft, Play, X, Share2, UploadCloud, Sun, Moon, Copy, CheckSquare, Clipboard, ChevronDown, FileCode, Columns2 } from "lucide-react";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import PadFiles from "@/components/PadFiles";
@@ -81,7 +81,7 @@ export default function NotePage() {
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [distractionFree, setDistractionFree] = useState(false);
-  const [activeTab, setActiveTab] = useState<"notes" | "files">("notes");
+  const [activeTab, setActiveTab] = useState<"notes" | "files" | "split">("notes");
 
   const padType = settingsData.type || 'text';
 
@@ -665,6 +665,18 @@ export default function NotePage() {
             >
               Files
             </button>
+            <button
+              onClick={() => setActiveTab(activeTab === "split" ? "notes" : "split")}
+              className={`hidden lg:flex flex-none px-4 py-2 rounded-xl font-semibold text-sm transition-all items-center justify-center gap-2 border ${
+                activeTab === 'split'
+                  ? 'glass-frosted text-foreground border-foreground/20 shadow-md'
+                  : 'text-foreground/60 hover:text-foreground border-transparent hover:glass-clear'
+              }`}
+              title="Toggle Side-by-Side Split View (Notes + Files)"
+            >
+              <Columns2 size={15} />
+              <span>Split</span>
+            </button>
             <div className="hidden sm:block border-l border-white/10 dark:border-white/10 border-black/10 mx-1"></div>
             <button
               onClick={() => setIsExportModalOpen(true)}
@@ -676,13 +688,15 @@ export default function NotePage() {
         </div>
         )}
 
-        <div className="flex-1 w-full grid grid-cols-1 grid-rows-1 mb-8">
+        <div className={`flex-1 w-full grid grid-rows-1 mb-8 ${
+          activeTab === 'split' ? 'grid-cols-1 lg:grid-cols-2 gap-6 items-start' : 'grid-cols-1'
+        }`}>
           {/* Notes Tab */}
           <div className={`col-start-1 row-start-1 w-full flex flex-col min-h-[620px] rounded-3xl p-6 sm:p-10 transition-all duration-300 relative overflow-hidden ${
             editorTheme === 'light'
               ? 'bg-white text-slate-900 border border-slate-300 shadow-[0_25px_80px_rgba(0,0,0,0.1)]'
               : 'bg-[#070b14] text-white border border-white/20 shadow-[0_25px_80px_rgba(0,0,0,0.6)]'
-          } ${activeTab === 'notes' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'}`}>
+          } ${activeTab === 'notes' || activeTab === 'split' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'}`}>
 
             {/* Quick Actions Header above the editor */}
             <div className={`flex flex-wrap items-center justify-between pb-3.5 mb-4 border-b gap-3 shrink-0 ${
@@ -858,7 +872,11 @@ export default function NotePage() {
           </div>
 
           {/* Files Tab */}
-          <div className={`col-start-1 row-start-1 w-full transition-all duration-300 ${activeTab === 'files' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'}`}>
+          <div className={`w-full transition-all duration-300 ${
+            activeTab === 'split'
+              ? 'lg:col-start-2 lg:row-start-1 opacity-100 z-10'
+              : `col-start-1 row-start-1 ${activeTab === 'files' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'}`
+          }`}>
             <PadFiles slug={slug} isLocked={!!sessionStorage.getItem(`unlocked-${slug}`)} />
           </div>
         </div>
@@ -866,17 +884,17 @@ export default function NotePage() {
 
       {/* Mobile Bottom Navigation */}
       {!distractionFree && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 flex sm:hidden glass-frosted/95 backdrop-blur-2xl border-t border-white/10 p-2 pb-4 justify-around shadow-[0_-8px_30px_rgb(0,0,0,0.5)]">
+        <div className="fixed bottom-0 left-0 right-0 z-40 flex sm:hidden glass-frosted/95 backdrop-blur-2xl border-t border-slate-300/70 dark:border-white/10 p-2 pb-4 justify-around shadow-[0_-8px_30px_rgb(0,0,0,0.2)] dark:shadow-[0_-8px_30px_rgb(0,0,0,0.5)]">
           <button
             onClick={() => setActiveTab("notes")}
-            className={`flex-1 py-2 flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs transition-all ${activeTab === 'notes' ? 'text-white bg-white/15' : 'text-gray-400 hover:text-white'}`}
+            className={`flex-1 py-2 flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs transition-all ${activeTab === 'notes' ? 'text-foreground bg-slate-900/10 dark:bg-white/15' : 'text-slate-500 dark:text-gray-400 hover:text-foreground'}`}
           >
             <FileText size={20} />
             Notes
           </button>
           <button
             onClick={() => setActiveTab("files")}
-            className={`flex-1 py-2 flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs transition-all ${activeTab === 'files' ? 'text-white bg-white/15' : 'text-gray-400 hover:text-white'}`}
+            className={`flex-1 py-2 flex flex-col items-center justify-center gap-1 rounded-xl font-semibold text-xs transition-all ${activeTab === 'files' ? 'text-foreground bg-slate-900/10 dark:bg-white/15' : 'text-slate-500 dark:text-gray-400 hover:text-foreground'}`}
           >
             <UploadCloud size={20} />
             Files
