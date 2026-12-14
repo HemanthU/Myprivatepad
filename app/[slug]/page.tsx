@@ -83,6 +83,7 @@ export default function NotePage() {
   const [showPalette, setShowPalette] = useState(false);
   const [distractionFree, setDistractionFree] = useState(false);
   const [activeTab, setActiveTab] = useState<"notes" | "files" | "split">("notes");
+  const prefsLoadedRef = useRef(false);
 
   // Restore saved view & syntax preferences
   useEffect(() => {
@@ -94,13 +95,16 @@ export default function NotePage() {
       const savedLang = localStorage.getItem("padx_pref_language");
       if (savedLang) setActiveLanguage(savedLang);
     } catch {}
+    prefsLoadedRef.current = true;
   }, []);
 
   useEffect(() => {
+    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_view_mode", activeTab); } catch {}
   }, [activeTab]);
 
   useEffect(() => {
+    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_language", activeLanguage); } catch {}
   }, [activeLanguage]);
 

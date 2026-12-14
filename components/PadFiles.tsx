@@ -57,6 +57,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [previewProgress, setPreviewProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const prefsLoadedRef = useRef(false);
 
   // Load persisted toggle preferences from localStorage
   useEffect(() => {
@@ -70,18 +71,23 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       const savedBurn = localStorage.getItem("padx_pref_burn_mode");
       if (savedBurn !== null) setBurnUploads(savedBurn === "true");
     } catch {}
+    prefsLoadedRef.current = true;
   }, []);
 
   useEffect(() => {
+    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_files_view", viewMode); } catch {}
   }, [viewMode]);
   useEffect(() => {
+    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_compress_images", String(compressImages)); } catch {}
   }, [compressImages]);
   useEffect(() => {
+    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_vault_mode", String(encryptUploads)); } catch {}
   }, [encryptUploads]);
   useEffect(() => {
+    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_burn_mode", String(burnUploads)); } catch {}
   }, [burnUploads]);
 
