@@ -344,6 +344,168 @@ export async function parsePptxSlides(blobUrl: string): Promise<PptxSlide[] | nu
   }
 }
 
+/** Client-side DOCX paragraph extractor */
+export async function parseDocxParagraphs(blobUrl: string): Promise<string[] | null> {
+  try {
+    const response = await fetch(blobUrl);
+    const arrayBuffer = await response.arrayBuffer();
+    const zip = await JSZip.loadAsync(arrayBuffer);
+    const docXml = zip.files["word/document.xml"];
+    if (!docXml) return null;
+
+    const xmlText = await docXml.async("text");
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(xmlText, "text/xml");
+    const pNodes = Array.from(xmlDoc.getElementsByTagNameNS("*", "p"));
+    const paragraphs: string[] = [];
+
+    pNodes.forEach((p) => {
+      const tNodes = Array.from(p.getElementsByTagNameNS("*", "t"));
+      const text = tNodes.map((t) => t.textContent || "").join("").trim();
+      if (text) paragraphs.push(text);
+    });
+
+    return paragraphs.length > 0 ? paragraphs : null;
+  } catch (err) {
+    console.warn("DOCX extraction fallback", err);
+    return null;
+  }
+}
+
+/** Client-side CSV parser (handles quoted fields) */
+export async function parseCsvTable(blobUrl: string): Promise<string[][] | null> {
+  try {
+    const response = await fetch(blobUrl);
+    const text = await response.text();
+    const rows: string[][] = [];
+    let currentRow: string[] = [];
+    let currentCell = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      const next = text[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          currentCell += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          currentCell += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ",") {
+          currentRow.push(currentCell.trim());
+          currentCell = "";
+        } else if (ch === "\r" && next === "\n") {
+          currentRow.push(currentCell.trim());
+          if (currentRow.some((c) => c !== "")) rows.push(currentRow);
+          currentRow = [];
+          currentCell = "";
+          i++;
+        } else if (ch === "\n" || ch === "\r") {
+          currentRow.push(currentCell.trim());
+          if (currentRow.some((c) => c !== "")) rows.push(currentRow);
+          currentRow = [];
+          currentCell = "";
+        } else {
+          currentCell += ch;
+        }
+      }
+    }
+    currentRow.push(currentCell.trim());
+    if (currentRow.some((c) => c !== "")) rows.push(currentRow);
+
+    return rows.length > 0 ? rows.slice(0, 500) : null;
+  } catch (err) {
+    console.warn("CSV parse fallback", err);
+    return null;
+  }
+}
+
+function colRefToIndex(ref: string): number {
+  const letters = ref.replace(/[0-9]/g, "").toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return Math.max(0, col - 1);
+}
+
+/** Client-side XLSX first-sheet table extractor */
+export async function parseXlsxTable(blobUrl: string): Promise<string[][] | null> {
+  try {
+    const response = await fetch(blobUrl);
+    const arrayBuffer = await response.arrayBuffer();
+    const zip = await JSZip.loadAsync(arrayBuffer);
+    const parser = new DOMParser();
+
+    // Load shared strings if present
+    const sharedStrings: string[] = [];
+    const ssFile = zip.files["xl/sharedStrings.xml"];
+    if (ssFile) {
+      const ssXml = await ssFile.async("text");
+      const ssDoc = parser.parseFromString(ssXml, "text/xml");
+      const siNodes = Array.from(ssDoc.getElementsByTagNameNS("*", "si"));
+      siNodes.forEach((si) => {
+        const tNodes = Array.from(si.getElementsByTagNameNS("*", "t"));
+        sharedStrings.push(tNodes.map((t) => t.textContent || "").join(""));
+      });
+    }
+
+    const sheetNames = Object.keys(zip.files)
+      .filter((name) => /^xl\/worksheets\/sheet[0-9]+\.xml$/.test(name))
+      .sort((a, b) => {
+        const numA = parseInt(a.replace(/[^0-9]/g, ""), 10) || 0;
+        const numB = parseInt(b.replace(/[^0-9]/g, ""), 10) || 0;
+        return numA - numB;
+      });
+
+    if (sheetNames.length === 0) return null;
+
+    const sheetXml = await zip.files[sheetNames[0]].async("text");
+    const sheetDoc = parser.parseFromString(sheetXml, "text/xml");
+    const rowNodes = Array.from(sheetDoc.getElementsByTagNameNS("*", "row")).slice(0, 500);
+    const table: string[][] = [];
+    let maxCols = 0;
+
+    rowNodes.forEach((rowNode) => {
+      const rowArr: string[] = [];
+      const cells = Array.from(rowNode.getElementsByTagNameNS("*", "c"));
+      cells.forEach((cell) => {
+        const ref = cell.getAttribute("r") || "";
+        const colIdx = ref ? colRefToIndex(ref) : rowArr.length;
+        const type = cell.getAttribute("t") || "";
+        let val = "";
+        if (type === "inlineStr") {
+          const t = cell.getElementsByTagNameNS("*", "t")[0];
+          val = t?.textContent || "";
+        } else {
+          const v = cell.getElementsByTagNameNS("*", "v")[0];
+          const raw = v?.textContent || "";
+          val = type === "s" ? sharedStrings[parseInt(raw, 10)] || "" : raw;
+        }
+        while (rowArr.length <= colIdx) rowArr.push("");
+        rowArr[colIdx] = val;
+        if (rowArr.length > maxCols) maxCols = rowArr.length;
+      });
+      if (rowArr.some((c) => c !== "")) table.push(rowArr);
+    });
+
+    table.forEach((r) => {
+      while (r.length < maxCols) r.push("");
+    });
+
+    return table.length > 0 ? table : null;
+  } catch (err) {
+    console.warn("XLSX extraction fallback", err);
+    return null;
+  }
+}
+
 /** SHA-256 hash helper for share link passcodes */
 export async function hashPasscode(passcode: string): Promise<string> {
   const data = new TextEncoder().encode(passcode.trim());

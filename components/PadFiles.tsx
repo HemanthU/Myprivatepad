@@ -23,6 +23,9 @@ import {
   getFileCategory,
   assembleFileBlob,
   parsePptxSlides,
+  parseDocxParagraphs,
+  parseCsvTable,
+  parseXlsxTable,
   hashPasscode,
   triggerBrowserDownload,
   withRetry,
@@ -49,9 +52,38 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [ocrResultText, setOcrResultText] = useState<string | null>(null);
   const [textPreviewContent, setTextPreviewContent] = useState<string | null>(null);
   const [pptxSlides, setPptxSlides] = useState<PptxSlide[] | null>(null);
+  const [docxParagraphs, setDocxParagraphs] = useState<string[] | null>(null);
+  const [tableRows, setTableRows] = useState<string[][] | null>(null);
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [previewProgress, setPreviewProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
+
+  // Load persisted toggle preferences from localStorage
+  useEffect(() => {
+    try {
+      const savedView = localStorage.getItem("padx_pref_files_view");
+      if (savedView === "list" || savedView === "grid") setViewMode(savedView);
+      const savedCompress = localStorage.getItem("padx_pref_compress_images");
+      if (savedCompress !== null) setCompressImages(savedCompress === "true");
+      const savedVault = localStorage.getItem("padx_pref_vault_mode");
+      if (savedVault !== null) setEncryptUploads(savedVault === "true");
+      const savedBurn = localStorage.getItem("padx_pref_burn_mode");
+      if (savedBurn !== null) setBurnUploads(savedBurn === "true");
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem("padx_pref_files_view", viewMode); } catch {}
+  }, [viewMode]);
+  useEffect(() => {
+    try { localStorage.setItem("padx_pref_compress_images", String(compressImages)); } catch {}
+  }, [compressImages]);
+  useEffect(() => {
+    try { localStorage.setItem("padx_pref_vault_mode", String(encryptUploads)); } catch {}
+  }, [encryptUploads]);
+  useEffect(() => {
+    try { localStorage.setItem("padx_pref_burn_mode", String(burnUploads)); } catch {}
+  }, [burnUploads]);
 
   // Multi-select & ZIP bundle state
   const [selectionMode, setSelectionMode] = useState(false);
@@ -382,6 +414,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     setPreviewFile(file);
     setTextPreviewContent(null);
     setPptxSlides(null);
+    setDocxParagraphs(null);
+    setTableRows(null);
     setCurrentSlideIndex(0);
     setPreviewLoading(file.fileId);
 
@@ -407,10 +441,20 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         setTextPreviewContent(text);
       }
 
-      // Client-side PPTX slide extraction
-      if (file.fileName.toLowerCase().endsWith(".pptx")) {
+      // Client-side PPTX, DOCX, XLSX, CSV extraction
+      const lowerName = file.fileName.toLowerCase();
+      if (lowerName.endsWith(".pptx")) {
         const slides = await parsePptxSlides(blobUrl);
         setPptxSlides(slides);
+      } else if (lowerName.endsWith(".docx")) {
+        const paragraphs = await parseDocxParagraphs(blobUrl);
+        setDocxParagraphs(paragraphs);
+      } else if (lowerName.endsWith(".xlsx")) {
+        const rows = await parseXlsxTable(blobUrl);
+        setTableRows(rows);
+      } else if (lowerName.endsWith(".csv")) {
+        const rows = await parseCsvTable(blobUrl);
+        setTableRows(rows);
       }
 
       // Non-blocking fire-and-forget stats increment
@@ -463,6 +507,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     setPreviewProgress(0);
     setTextPreviewContent(null);
     setPptxSlides(null);
+    setDocxParagraphs(null);
+    setTableRows(null);
     setCurrentSlideIndex(0);
   };
 
@@ -1327,6 +1373,43 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                           title={`Jump to Slide ${sIdx + 1}`}
                         />
                       ))}
+                    </div>
+                  </div>
+                ) : docxParagraphs && docxParagraphs.length > 0 ? (
+                  <div className="w-full h-full overflow-auto p-6 sm:p-10 bg-black/70">
+                    <div className="max-w-3xl mx-auto glass-frosted border border-white/15 rounded-3xl p-6 sm:p-10 space-y-3.5">
+                      {docxParagraphs.map((p, idx) => (
+                        <p key={idx} className={`${idx === 0 ? "text-xl font-bold text-white pb-2 border-b border-white/10" : "text-sm text-gray-200 leading-relaxed"}`}>
+                          {p}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                ) : tableRows && tableRows.length > 0 ? (
+                  <div className="w-full h-full overflow-auto p-4 sm:p-6 bg-black/75">
+                    <div className="rounded-2xl border border-white/15 overflow-auto max-h-full">
+                      <table className="w-full text-left border-collapse text-xs font-mono">
+                        <thead className="bg-white/10 sticky top-0">
+                          <tr>
+                            {tableRows[0].map((cell, cIdx) => (
+                              <th key={cIdx} className="px-3 py-2.5 font-bold text-white border-b border-r border-white/10 whitespace-nowrap">
+                                {cell || `Col ${cIdx + 1}`}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          {tableRows.slice(1).map((row, rIdx) => (
+                            <tr key={rIdx} className="hover:bg-white/5">
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx} className="px-3 py-2 text-gray-200 border-r border-white/10 whitespace-nowrap">
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 ) : (

@@ -15,6 +15,9 @@ import {
   getFileCategory,
   hashPasscode,
   parsePptxSlides,
+  parseDocxParagraphs,
+  parseCsvTable,
+  parseXlsxTable,
   triggerBrowserDownload,
 } from "@/lib/fileUtils";
 import {
@@ -59,6 +62,8 @@ export default function SharedFilePage() {
   const [loadProgress, setLoadProgress] = useState(0);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [pptxSlides, setPptxSlides] = useState<PptxSlide[] | null>(null);
+  const [docxParagraphs, setDocxParagraphs] = useState<string[] | null>(null);
+  const [tableRows, setTableRows] = useState<string[][] | null>(null);
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [copiedText, setCopiedText] = useState(false);
   const [zipLoading, setZipLoading] = useState(false);
@@ -98,6 +103,8 @@ export default function SharedFilePage() {
     setBlobUrl(null);
     setTextContent(null);
     setPptxSlides(null);
+    setDocxParagraphs(null);
+    setTableRows(null);
     setCurrentSlideIndex(0);
     setLoadProgress(0);
 
@@ -118,9 +125,19 @@ export default function SharedFilePage() {
         setTextContent(txt);
       }
 
-      if (file.fileName.toLowerCase().endsWith(".pptx")) {
+      const lowerName = file.fileName.toLowerCase();
+      if (lowerName.endsWith(".pptx")) {
         const slides = await parsePptxSlides(result.url);
         setPptxSlides(slides);
+      } else if (lowerName.endsWith(".docx")) {
+        const paragraphs = await parseDocxParagraphs(result.url);
+        setDocxParagraphs(paragraphs);
+      } else if (lowerName.endsWith(".xlsx")) {
+        const rows = await parseXlsxTable(result.url);
+        setTableRows(rows);
+      } else if (lowerName.endsWith(".csv")) {
+        const rows = await parseCsvTable(result.url);
+        setTableRows(rows);
       }
     } catch (err: any) {
       setError("Failed to load file: " + (err?.message || "Unknown error"));
@@ -614,6 +631,39 @@ export default function SharedFilePage() {
                   ))}
                 </div>
               </div>
+            </div>
+          ) : category === "office" && docxParagraphs && docxParagraphs.length > 0 ? (
+            <div className="w-full max-w-3xl max-h-[80vh] overflow-auto glass-frosted border border-white/15 rounded-3xl p-6 sm:p-10 space-y-3.5">
+              {docxParagraphs.map((p, idx) => (
+                <p key={idx} className={`${idx === 0 ? "text-xl font-bold text-white pb-2 border-b border-white/10" : "text-sm text-gray-200 leading-relaxed"}`}>
+                  {p}
+                </p>
+              ))}
+            </div>
+          ) : category === "office" && tableRows && tableRows.length > 0 ? (
+            <div className="w-full max-w-5xl max-h-[80vh] overflow-auto rounded-2xl border border-white/15 bg-black/70">
+              <table className="w-full text-left border-collapse text-xs font-mono">
+                <thead className="bg-white/10 sticky top-0">
+                  <tr>
+                    {tableRows[0].map((cell, cIdx) => (
+                      <th key={cIdx} className="px-3 py-2.5 font-bold text-white border-b border-r border-white/10 whitespace-nowrap">
+                        {cell || `Col ${cIdx + 1}`}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {tableRows.slice(1).map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-white/5">
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="px-3 py-2 text-gray-200 border-r border-white/10 whitespace-nowrap">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           ) : category === "text" && textContent !== null ? (
             <div className="w-full max-w-5xl h-[80vh] overflow-auto p-6 rounded-2xl bg-black/80 border border-white/15 relative">

@@ -67,6 +67,7 @@ export interface CollaborativeEditorHandle {
   copyAll: () => void;
   paste: () => void;
   toggleFind: () => void;
+  transformText: (mode: "format-json" | "sort-lines" | "dedupe-lines" | "trim-lines") => void;
 }
 
 const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeEditorProps>(function CollaborativeEditor(
@@ -242,6 +243,60 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
         }
         return next;
       });
+    },
+    transformText: (mode: "format-json" | "sort-lines" | "dedupe-lines" | "trim-lines") => {
+      const ytext = ydoc.getText("monaco");
+      const current = isMobile ? mobileText : (editorRef.current?.getValue() ?? ytext.toString());
+      if (!current.trim()) {
+        toast("Editor is empty", "info");
+        return;
+      }
+
+      let next = current;
+      if (mode === "format-json") {
+        try {
+          next = JSON.stringify(JSON.parse(current), null, 2);
+          toast("JSON formatted!", "success");
+        } catch {
+          toast("Invalid JSON — couldn't format", "error");
+          return;
+        }
+      } else if (mode === "sort-lines") {
+        next = current.split(/\r?\n/).sort((a: string, b: string) => a.localeCompare(b)).join("\n");
+        toast("Lines sorted A→Z!", "success");
+      } else if (mode === "dedupe-lines") {
+        const seen = new Set<string>();
+        next = current
+          .split(/\r?\n/)
+          .filter((line: string) => {
+            if (seen.has(line)) return false;
+            seen.add(line);
+            return true;
+          })
+          .join("\n");
+        toast("Duplicate lines removed!", "success");
+      } else if (mode === "trim-lines") {
+        next = current
+          .split(/\r?\n/)
+          .map((l: string) => l.trimEnd())
+          .filter((l: string, idx: number, arr: string[]) => l !== "" || (idx > 0 && arr[idx - 1] !== ""))
+          .join("\n")
+          .trim();
+        toast("Whitespace trimmed!", "success");
+      }
+
+      if (isMobile) {
+        setMobileText(next);
+      } else if (editorRef.current) {
+        const model = editorRef.current.getModel();
+        if (model) {
+          editorRef.current.executeEdits("transform", [
+            { range: model.getFullModelRange(), text: next }
+          ]);
+        }
+      }
+      applySplice(ytext, next);
+      reportStats(next);
     }
   }));
 

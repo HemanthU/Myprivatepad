@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { doc, onSnapshot, setDoc, getDoc, deleteDoc } from "firebase/firestore";
-import { FileText, Search, Shield, Clock, Unlock, Lock, EyeOff, Save, Key, User, ArrowLeft, Trash, Eye, Ghost, Settings, ChevronLeft, Play, X, Share2, UploadCloud, Sun, Moon, Copy, CheckSquare, Clipboard, ChevronDown, FileCode, Columns2 } from "lucide-react";
+import { FileText, Search, Shield, Clock, Unlock, Lock, EyeOff, Save, Key, User, ArrowLeft, Trash, Eye, Ghost, Settings, ChevronLeft, Play, X, Share2, UploadCloud, Sun, Moon, Copy, CheckSquare, Clipboard, ChevronDown, FileCode, Columns2, Wand2 } from "lucide-react";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import PadFiles from "@/components/PadFiles";
@@ -45,6 +45,7 @@ export default function NotePage() {
   const editorHandleRef = useRef<CollaborativeEditorHandle>(null);
   const [activeLanguage, setActiveLanguage] = useState("plaintext");
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false);
 
   const LANGUAGES = [
     { id: "plaintext", label: "Plain Text" },
@@ -82,6 +83,26 @@ export default function NotePage() {
   const [showPalette, setShowPalette] = useState(false);
   const [distractionFree, setDistractionFree] = useState(false);
   const [activeTab, setActiveTab] = useState<"notes" | "files" | "split">("notes");
+
+  // Restore saved view & syntax preferences
+  useEffect(() => {
+    try {
+      const savedView = localStorage.getItem("padx_pref_view_mode");
+      if (savedView === "notes" || savedView === "files" || savedView === "split") {
+        setActiveTab(savedView);
+      }
+      const savedLang = localStorage.getItem("padx_pref_language");
+      if (savedLang) setActiveLanguage(savedLang);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem("padx_pref_view_mode", activeTab); } catch {}
+  }, [activeTab]);
+
+  useEffect(() => {
+    try { localStorage.setItem("padx_pref_language", activeLanguage); } catch {}
+  }, [activeLanguage]);
 
   const padType = settingsData.type || 'text';
 
@@ -820,6 +841,55 @@ export default function NotePage() {
                   <Clipboard size={13} />
                   <span>Paste</span>
                 </button>
+
+                {/* 1-Click Text Utilities Dropdown */}
+                <div className="relative">
+                  <button
+                    onClick={() => setIsToolsMenuOpen(!isToolsMenuOpen)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                      editorTheme === 'light'
+                        ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                        : 'glass-clear text-gray-300 hover:text-white border-white/10 hover:border-white/20'
+                    }`}
+                    title="Text Utilities (Format JSON, Sort, Dedupe, Trim)"
+                  >
+                    <Wand2 size={13} />
+                    <span>Tools</span>
+                    <ChevronDown size={13} className={`transition-transform duration-200 ${isToolsMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isToolsMenuOpen && (
+                    <div
+                      className={`absolute left-0 mt-1.5 w-48 rounded-2xl p-1.5 z-50 border shadow-2xl backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-100 ${
+                        editorTheme === 'light'
+                          ? 'bg-white/95 border-slate-300 text-slate-900 shadow-[0_15px_35px_rgba(0,0,0,0.15)]'
+                          : 'glass-frosted border-white/20 text-white shadow-[0_20px_40px_rgba(0,0,0,0.7)]'
+                      }`}
+                    >
+                      {[
+                        { id: "format-json", label: "Format JSON" },
+                        { id: "sort-lines", label: "Sort Lines (A→Z)" },
+                        { id: "dedupe-lines", label: "Remove Duplicates" },
+                        { id: "trim-lines", label: "Trim Extra Spaces" },
+                      ].map((tool) => (
+                        <button
+                          key={tool.id}
+                          onClick={() => {
+                            editorHandleRef.current?.transformText(tool.id as any);
+                            setIsToolsMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                            editorTheme === 'light'
+                              ? 'hover:bg-slate-100 text-slate-700'
+                              : 'hover:bg-white/10 text-gray-300 hover:text-white'
+                          }`}
+                        >
+                          {tool.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Minimalist Glassy Live Word & Character Stats Pill in Top-Right Corner */}
