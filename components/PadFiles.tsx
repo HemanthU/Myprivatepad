@@ -34,6 +34,7 @@ import {
 
 export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: boolean }) {
   const [files, setFiles] = useState<FileMetadata[]>([]);
+  const [filesLoading, setFilesLoading] = useState(true);
   const [trashedFiles, setTrashedFiles] = useState<FileMetadata[]>([]);
   const [showTrashBin, setShowTrashBin] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState<{ id: string; name: string; progress: number }[]>([]);
@@ -45,6 +46,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [windowDragActive, setWindowDragActive] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<"all" | "image" | "audio" | "video" | "document" | "archive">("all");
   const [previewLoading, setPreviewLoading] = useState<string | null>(null);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
@@ -64,6 +67,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     try {
       const savedView = localStorage.getItem("padx_pref_files_view");
       if (savedView === "list" || savedView === "grid") setViewMode(savedView);
+      const savedDensity = localStorage.getItem("padx_pref_density");
+      if (savedDensity === "comfortable" || savedDensity === "compact") setDensity(savedDensity);
       const savedCompress = localStorage.getItem("padx_pref_compress_images");
       if (savedCompress !== null) setCompressImages(savedCompress === "true");
       const savedVault = localStorage.getItem("padx_pref_vault_mode");
@@ -78,6 +83,10 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_files_view", viewMode); } catch {}
   }, [viewMode]);
+  useEffect(() => {
+    if (!prefsLoadedRef.current) return;
+    try { localStorage.setItem("padx_pref_density", density); } catch {}
+  }, [density]);
   useEffect(() => {
     if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_compress_images", String(compressImages)); } catch {}
@@ -158,6 +167,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       setFiles(active.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()));
       setTrashedFiles(trashed.sort((a, b) => new Date(b.deletedAt!).getTime() - new Date(a.deletedAt!).getTime()));
+      setFilesLoading(false);
     });
     return unsubscribe;
   }, [slug, permanentlyDeleteFile]);
@@ -183,12 +193,18 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     };
   }, []);
 
-  // Keyboard shortcut to close preview modal & navigate presentation slides
+  // Keyboard shortcut to close modals & navigate presentation slides
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (ocrResultText !== null) {
           setOcrResultText(null);
+        } else if (shareTarget) {
+          setShareTarget(null);
+        } else if (showLinksManager) {
+          setShowLinksManager(false);
+        } else if (showTrashBin) {
+          setShowTrashBin(false);
         } else if (previewFile) {
           handleClosePreview();
         }
@@ -203,7 +219,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [previewFile, ocrResultText, pptxSlides]);
+  }, [previewFile, ocrResultText, pptxSlides, shareTarget, showLinksManager, showTrashBin]);
 
   const readFileAsDataUrl = (blob: Blob): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -316,6 +332,44 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   );
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({ onDrop, noClick: false });
+
+  // Full-window drag-and-drop overlay listener (works even when scrolled down)
+  useEffect(() => {
+    let dragCounter = 0;
+    const onDragEnter = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        dragCounter++;
+        setWindowDragActive(true);
+      }
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const onDragLeave = () => {
+      dragCounter = Math.max(0, dragCounter - 1);
+      if (dragCounter === 0) setWindowDragActive(false);
+    };
+    const onWindowDrop = (e: DragEvent) => {
+      dragCounter = 0;
+      setWindowDragActive(false);
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+        e.preventDefault();
+        onDrop(Array.from(e.dataTransfer.files));
+      }
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onWindowDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onWindowDrop);
+    };
+  }, [onDrop]);
 
   // Ctrl+V paste file/screenshot directly on Files tab
   useEffect(() => {
@@ -696,6 +750,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     toast("Share link removed.", "success");
   };
 
+  const totalStorageBytes = files.reduce((acc, f) => acc + (f.fileSize || 0), 0);
+
   const filteredFiles = files.filter((f) => {
     const matchesSearch = f.fileName.toLowerCase().includes(search.toLowerCase()) || (f.tags && f.tags.some((t) => t.includes(search.toLowerCase())));
     const matchesFavorite = showFavoritesOnly ? f.isFavorite : true;
@@ -739,15 +795,16 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const FileListRow = ({ f }: { f: FileMetadata }) => {
     const category = getFileCategory(f.fileType, f.fileName);
     const isSelected = selectedFileIds.includes(f.fileId);
+    const isCompact = density === "compact";
     return (
       <div
         onClick={() => selectionMode && toggleFileSelection(f.fileId)}
-        className={`flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 py-3.5 items-start sm:items-center transition-colors group border-b border-slate-200 dark:border-white/[0.06] last:border-b-0 ${
+        className={`flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 ${isCompact ? "py-2" : "py-3.5"} items-start sm:items-center transition-all group border-b border-slate-200 dark:border-white/[0.06] last:border-b-0 ${
           selectionMode ? "cursor-pointer" : ""
         } ${isSelected ? "bg-slate-900/10 dark:bg-white/10" : "hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.04]"}`}
       >
-        {/* Name & Icon */}
-        <div className="sm:col-span-5 flex items-center gap-3 w-full min-w-0">
+        {/* Name & Icon + Hover Quick-Peek */}
+        <div className="sm:col-span-5 flex items-center gap-3 w-full min-w-0 relative">
           {selectionMode && (
             <button
               type="button"
@@ -757,11 +814,18 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-slate-400 dark:text-gray-400" />}
             </button>
           )}
-          <div className="w-9 h-9 rounded-xl glass-clear flex items-center justify-center shrink-0 border border-slate-300/70 dark:border-white/10 overflow-hidden">
-            {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
-              <img src={f.downloadUrl} alt={f.fileName} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
-            ) : (
-              getFileIcon(f.fileType, f.fileName)
+          <div className="relative group/thumb shrink-0">
+            <div className={`${isCompact ? "w-7 h-7" : "w-9 h-9"} rounded-xl glass-clear flex items-center justify-center border border-slate-300/70 dark:border-white/10 overflow-hidden transition-transform group-hover:scale-105`}>
+              {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
+                <img src={f.downloadUrl} alt={f.fileName} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+              ) : (
+                getFileIcon(f.fileType, f.fileName)
+              )}
+            </div>
+            {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted && (
+              <div className="pointer-events-none opacity-0 group-hover/thumb:opacity-100 scale-95 group-hover/thumb:scale-100 transition-all duration-150 absolute left-11 top-1/2 -translate-y-1/2 z-40 w-36 h-36 rounded-2xl overflow-hidden border border-slate-300 dark:border-white/25 shadow-2xl bg-white dark:bg-black p-1 hidden sm:block">
+                <img src={f.downloadUrl} alt={f.fileName} className="w-full h-full object-cover rounded-xl" />
+              </div>
             )}
           </div>
           <div className="min-w-0 flex-1">
@@ -773,7 +837,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-500 dark:text-orange-400 shrink-0" /></span>}
               {f.chunkCount && <span className="text-[9px] text-slate-700 dark:text-white/80 font-mono px-1 py-0.2 rounded glass-clear shrink-0">{f.chunkCount}x</span>}
             </div>
-            {f.tags && f.tags.length > 0 && (
+            {!isCompact && f.tags && f.tags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-1">
                 {f.tags.map((t) => (
                   <span key={t} className="px-1.5 py-0.2 glass-clear text-slate-800 dark:text-white/90 rounded text-[9px] font-medium flex items-center gap-1 border border-slate-300 dark:border-white/15">
@@ -835,7 +899,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     return (
       <div
         onClick={() => selectionMode && toggleFileSelection(f.fileId)}
-        className={`glass-frosted border rounded-2xl p-4.5 flex flex-col hover:shadow-2xl transition-all duration-200 group relative overflow-hidden ${
+        className={`glass-frosted border rounded-2xl p-4.5 flex flex-col hover:shadow-2xl hover:-translate-y-0.5 transition-all duration-200 group relative overflow-hidden ${
           selectionMode ? "cursor-pointer" : ""
         } ${isSelected ? "border-slate-900/60 dark:border-white/60 bg-slate-900/10 dark:bg-white/10" : "border-slate-300/70 dark:border-white/12 hover:border-slate-400 dark:hover:border-white/30"}`}
       >
@@ -913,6 +977,19 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   return (
     <div className="w-full flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
       <PromptModal isOpen={isOpen} config={config} onClose={handleClose} />
+
+      {/* Full-Window Drag-and-Drop Overlay */}
+      {windowDragActive && (
+        <div className="fixed inset-0 z-[150] bg-slate-900/40 dark:bg-black/75 backdrop-blur-xl flex items-center justify-center p-6 pointer-events-none animate-in fade-in duration-150">
+          <div className="max-w-md w-full rounded-3xl border-2 border-dashed border-slate-900/60 dark:border-white/60 bg-white/90 dark:bg-[#0b101b]/90 p-10 text-center shadow-2xl flex flex-col items-center gap-3">
+            <div className="p-4 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black shadow-lg">
+              <UploadCloud size={36} />
+            </div>
+            <p className="text-lg font-extrabold text-slate-900 dark:text-white">Drop files anywhere to upload</p>
+            <p className="text-xs text-slate-600 dark:text-gray-400 font-mono">Uploading directly to #{slug} (max 100MB)</p>
+          </div>
+        </div>
+      )}
 
       {/* Ultra-Fast Drop Zone */}
       <div
@@ -1160,34 +1237,67 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               ))}
             </div>
 
-            {/* View Mode Toggle */}
-            <div className="flex items-center gap-1 glass-clear p-1 rounded-xl border border-slate-300/70 dark:border-white/10 shrink-0 self-end sm:self-auto">
-              <button
-                onClick={() => setViewMode("list")}
-                className={`p-1.5 rounded-lg transition-all ${
-                  viewMode === "list" ? "glass-frosted text-foreground shadow-sm" : "text-slate-500 dark:text-gray-400 hover:text-foreground"
-                }`}
-                title="List View"
-              >
-                <LayoutList size={16} />
-              </button>
-              <button
-                onClick={() => setViewMode("grid")}
-                className={`p-1.5 rounded-lg transition-all ${
-                  viewMode === "grid" ? "glass-frosted text-foreground shadow-sm" : "text-slate-500 dark:text-gray-400 hover:text-foreground"
-                }`}
-                title="Grid Cards View"
-              >
-                <LayoutGrid size={16} />
-              </button>
+            {/* Storage Pill + Density & View Mode Toggle */}
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+              <span className="px-2.5 py-1.5 rounded-xl glass-clear border border-slate-300/70 dark:border-white/10 text-[11px] font-mono text-slate-600 dark:text-gray-400">
+                {formatSize(totalStorageBytes)} • {files.length} {files.length === 1 ? "file" : "files"}
+              </span>
+
+              {viewMode === "list" && (
+                <button
+                  onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
+                  className="px-2.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-[11px] font-semibold text-slate-600 dark:text-gray-300 hover:text-foreground transition-all"
+                  title="Toggle Row Density (Compact / Comfortable)"
+                >
+                  {density === "compact" ? "Compact" : "Comfortable"}
+                </button>
+              )}
+
+              <div className="flex items-center gap-1 glass-clear p-1 rounded-xl border border-slate-300/70 dark:border-white/10">
+                <button
+                  onClick={() => setViewMode("list")}
+                  className={`p-1.5 rounded-lg transition-all ${
+                    viewMode === "list" ? "glass-frosted text-foreground shadow-sm" : "text-slate-500 dark:text-gray-400 hover:text-foreground"
+                  }`}
+                  title="List View"
+                >
+                  <LayoutList size={16} />
+                </button>
+                <button
+                  onClick={() => setViewMode("grid")}
+                  className={`p-1.5 rounded-lg transition-all ${
+                    viewMode === "grid" ? "glass-frosted text-foreground shadow-sm" : "text-slate-500 dark:text-gray-400 hover:text-foreground"
+                  }`}
+                  title="Grid Cards View"
+                >
+                  <LayoutGrid size={16} />
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* File Storage Display (List or Grid) */}
+      {/* File Storage Display (Skeleton / List / Grid) */}
       <div className="w-full">
-        {files.length > 0 && activeCategoryFiles.length > 0 && (
+        {filesLoading && (
+          <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/12 rounded-2xl overflow-hidden divide-y divide-slate-200 dark:divide-white/[0.06]">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="px-5 py-4 flex items-center justify-between gap-4 animate-pulse">
+                <div className="flex items-center gap-3 flex-1">
+                  <div className="w-9 h-9 rounded-xl bg-slate-300/60 dark:bg-white/10" />
+                  <div className="space-y-2 flex-1 max-w-xs">
+                    <div className="h-3.5 rounded-md bg-slate-300/60 dark:bg-white/10 w-3/4" />
+                    <div className="h-2.5 rounded-md bg-slate-300/40 dark:bg-white/5 w-1/2" />
+                  </div>
+                </div>
+                <div className="h-7 w-20 rounded-xl bg-slate-300/50 dark:bg-white/10" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!filesLoading && files.length > 0 && activeCategoryFiles.length > 0 && (
           viewMode === "list" ? (
             <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/12 rounded-2xl overflow-hidden shadow-xl">
               {/* Table Column Header */}
@@ -1213,7 +1323,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           )
         )}
 
-        {files.length > 0 && activeCategoryFiles.length === 0 && (
+        {!filesLoading && files.length > 0 && activeCategoryFiles.length === 0 && (
           <div className="text-center py-12 glass-frosted border border-slate-300/80 dark:border-white/10 rounded-2xl flex flex-col items-center gap-2">
             <Search size={32} className="opacity-40 text-slate-500 dark:text-gray-400" />
             <p className="text-sm font-semibold text-slate-700 dark:text-gray-300">No files found matching this category or search.</p>
@@ -1223,7 +1333,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           </div>
         )}
 
-        {files.length === 0 && (
+        {!filesLoading && files.length === 0 && (
           <div className="text-center py-16 text-slate-600 dark:text-gray-400 border border-dashed border-slate-300 dark:border-white/15 rounded-3xl flex flex-col items-center gap-3">
             <UploadCloud size={40} className="opacity-40 text-slate-700 dark:text-white" />
             <p className="font-medium text-sm text-slate-700 dark:text-gray-300">No files uploaded to this pad yet.</p>
@@ -1519,37 +1629,40 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       {/* Smart Share Modal */}
       {shareTarget && (
-        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md glass-frosted border border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4">
+        <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-md glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl glass-clear border border-white/15">
-                  <Share2 size={18} className="text-white" />
+                <div className="p-2 rounded-xl glass-clear border border-slate-300/70 dark:border-white/15">
+                  <Share2 size={18} className="text-slate-900 dark:text-white" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
                     {shareTarget.length > 1 ? `Share ${shareTarget.length} Files` : "Share File"}
                   </h3>
-                  <p className="text-xs text-gray-400 truncate max-w-[240px]">
+                  <p className="text-xs text-slate-600 dark:text-gray-400 truncate max-w-[210px]">
                     {shareTarget.length > 1
                       ? shareTarget.map((f) => f.fileName).join(", ")
                       : shareTarget[0].fileName}
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setShareTarget(null)}
-                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-gray-400 hover:text-white transition-colors"
-              >
-                <X size={18} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-gray-400 border border-slate-300 dark:border-white/15">Esc</kbd>
+                <button
+                  onClick={() => setShareTarget(null)}
+                  className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
             </div>
 
             {!generatedShareUrl ? (
               <>
                 {/* Expiry Selector */}
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
                     <Clock size={12} /> Link Expiration
                   </label>
                   <div className="grid grid-cols-5 gap-1.5">
@@ -1560,8 +1673,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                         onClick={() => setShareExpiry(opt)}
                         className={`py-1.5 rounded-xl text-xs font-semibold border transition-all ${
                           shareExpiry === opt
-                            ? "bg-white text-black border-white"
-                            : "glass-clear border-white/15 text-gray-300 hover:text-white"
+                            ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-black dark:border-white"
+                            : "glass-clear border-slate-300 dark:border-white/15 text-slate-700 dark:text-gray-300 hover:text-slate-900 dark:hover:text-white"
                         }`}
                       >
                         {opt === "never" ? "Never" : opt}
@@ -1572,7 +1685,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
                 {/* View Limit Selector */}
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
                     <Eye size={12} /> View / Download Limit
                   </label>
                   <div className="grid grid-cols-4 gap-1.5">
@@ -1588,8 +1701,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                         onClick={() => setShareMaxViews(opt.value)}
                         className={`py-1.5 rounded-xl text-xs font-semibold border transition-all ${
                           shareMaxViews === opt.value
-                            ? "bg-white text-black border-white"
-                            : "glass-clear border-white/15 text-gray-300 hover:text-white"
+                            ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-black dark:border-white"
+                            : "glass-clear border-slate-300 dark:border-white/15 text-slate-700 dark:text-gray-300 hover:text-slate-900 dark:hover:text-white"
                         }`}
                       >
                         {opt.label}
@@ -1600,7 +1713,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
                 {/* Optional Passcode */}
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
                     <Lock size={12} /> Passcode Protection (Optional)
                   </label>
                   <input
@@ -1608,7 +1721,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                     value={sharePasscode}
                     onChange={(e) => setSharePasscode(e.target.value)}
                     placeholder="Leave empty for no passcode"
-                    className="w-full px-3.5 py-2 rounded-xl glass-clear border border-white/15 focus:border-white/40 outline-none text-xs text-white placeholder:text-gray-500"
+                    className="w-full px-3.5 py-2 rounded-xl glass-clear border border-slate-300 dark:border-white/15 focus:border-slate-500 dark:focus:border-white/40 outline-none text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-gray-500"
                   />
                 </div>
 
@@ -1616,7 +1729,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                   <button
                     onClick={handleCreateShareLink}
                     disabled={creatingShareLink}
-                    className="w-full py-2.5 rounded-xl bg-white hover:bg-gray-200 text-black font-bold text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black font-bold text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {creatingShareLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
                     Create & Copy Share Link
@@ -1630,7 +1743,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                           shareTarget[0]
                         )
                       }
-                      className="w-full py-2 rounded-xl glass-clear hover:glass-frosted border border-white/15 text-white font-semibold text-xs transition-all flex items-center justify-center gap-2"
+                      className="w-full py-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-xs transition-all flex items-center justify-center gap-2"
                     >
                       <Share2 size={14} /> Share File Directly via App...
                     </button>
@@ -1639,14 +1752,14 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               </>
             ) : (
               <div className="flex flex-col gap-3 pt-1">
-                <div className="p-3 rounded-xl glass-clear border border-white/15 flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono text-white truncate">{generatedShareUrl}</span>
+                <div className="p-3 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono text-slate-900 dark:text-white truncate">{generatedShareUrl}</span>
                   <button
                     onClick={() => {
                       navigator.clipboard.writeText(generatedShareUrl);
                       toast("Copied link!", "success");
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-white text-black text-xs font-bold shrink-0 flex items-center gap-1"
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 flex items-center gap-1"
                   >
                     <Copy size={12} /> Copy
                   </button>
@@ -1660,14 +1773,14 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                           shareTarget.length > 1 ? `${shareTarget.length} files` : shareTarget[0].fileName
                         )
                       }
-                      className="flex-1 py-2.5 rounded-xl glass-clear hover:glass-frosted border border-white/15 text-white font-semibold text-xs flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-xs flex items-center justify-center gap-1.5"
                     >
                       <Share2 size={14} /> Share via App...
                     </button>
                   )}
                   <button
                     onClick={() => setShareTarget(null)}
-                    className="flex-1 py-2.5 rounded-xl bg-white text-black font-bold text-xs"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs"
                   >
                     Done
                   </button>
@@ -1680,24 +1793,27 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       {/* Active Links & Revoke Manager Modal */}
       {showLinksManager && (
-        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted border border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+        <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Link2 size={18} className="text-white" />
-                <h3 className="text-base font-bold text-white">Active Share Links</h3>
+                <Link2 size={18} className="text-slate-900 dark:text-white" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">Active Share Links</h3>
               </div>
-              <button
-                onClick={() => setShowLinksManager(false)}
-                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-gray-400 hover:text-white transition-colors"
-              >
-                <X size={18} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-gray-400 border border-slate-300 dark:border-white/15">Esc</kbd>
+                <button
+                  onClick={() => setShowLinksManager(false)}
+                  className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
               {sharedLinks.length === 0 ? (
-                <div className="text-center py-12 text-gray-400 text-xs">
+                <div className="text-center py-12 text-slate-500 dark:text-gray-400 text-xs">
                   No shared links created for this pad yet. Click the Share icon on any file to create one.
                 </div>
               ) : (
@@ -1714,35 +1830,35 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                       key={link.id}
                       className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                         isInactive
-                          ? "glass-clear border-white/5 opacity-60"
-                          : "glass-clear border-white/15"
+                          ? "glass-clear border-slate-200 dark:border-white/5 opacity-60"
+                          : "glass-clear border-slate-300 dark:border-white/15"
                       }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white truncate">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                             {link.fileName || "Shared File"}
                           </span>
-                          {link.passcodeHash && <Lock size={11} className="text-white/70 shrink-0" />}
+                          {link.passcodeHash && <Lock size={11} className="text-slate-600 dark:text-white/70 shrink-0" />}
                           {link.revoked ? (
-                            <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-600 dark:text-red-400 text-[10px] font-bold">
                               Revoked
                             </span>
                           ) : isExpired ? (
-                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-gray-400 text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-gray-400 text-[10px] font-bold">
                               Expired
                             </span>
                           ) : isMaxed ? (
-                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-gray-400 text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-gray-400 text-[10px] font-bold">
                               Limit Reached
                             </span>
                           ) : (
-                            <span className="px-1.5 py-0.5 rounded bg-white/15 text-white text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900/10 dark:bg-white/15 text-slate-900 dark:text-white text-[10px] font-bold">
                               Active
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-gray-400 mt-1">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600 dark:text-gray-400 mt-1">
                           <span>
                             {usedViews}/{effectiveMax === null ? "∞" : effectiveMax} views
                           </span>
@@ -1765,13 +1881,13 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                                 navigator.clipboard.writeText(fullUrl);
                                 toast("Link copied!", "success");
                               }}
-                              className="px-2.5 py-1.5 rounded-xl glass-frosted border border-white/15 text-xs font-semibold text-white flex items-center gap-1"
+                              className="px-2.5 py-1.5 rounded-xl glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1"
                             >
                               <Copy size={12} /> Copy
                             </button>
                             <button
                               onClick={() => handleRevokeLink(link)}
-                              className="px-2.5 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-xs font-semibold flex items-center gap-1"
+                              className="px-2.5 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-500/20 text-xs font-semibold flex items-center gap-1"
                             >
                               <Ban size={12} /> Revoke
                             </button>
@@ -1779,7 +1895,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                         )}
                         <button
                           onClick={() => handleDeleteLink(link.id)}
-                          className="p-1.5 rounded-xl glass-clear hover:bg-red-500/20 text-gray-400 hover:text-red-400 border border-white/10"
+                          className="p-1.5 rounded-xl glass-clear hover:bg-red-500/20 text-slate-500 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 border border-slate-300 dark:border-white/10"
                           title="Remove from list"
                         >
                           <Trash size={12} />
@@ -1796,28 +1912,29 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       {/* Recently Deleted Bin (24h per pad) */}
       {showTrashBin && (
-        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted border border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="p-5 border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Trash size={18} className="text-white" />
+                <Trash size={18} className="text-slate-900 dark:text-white" />
                 <div>
-                  <h3 className="text-base font-bold text-white">Recently Deleted</h3>
-                  <p className="text-[11px] text-gray-400">Files in this pad&apos;s bin are kept for 24 hours before permanent deletion.</p>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">Recently Deleted</h3>
+                  <p className="text-[11px] text-slate-600 dark:text-gray-400">Files in this pad&apos;s bin are kept for 24 hours before permanent deletion.</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 {trashedFiles.length > 0 && (
                   <button
                     onClick={emptyTrashBin}
-                    className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-500/20 text-xs font-semibold"
                   >
                     Empty Bin
                   </button>
                 )}
+                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-gray-400 border border-slate-300 dark:border-white/15">Esc</kbd>
                 <button
                   onClick={() => setShowTrashBin(false)}
-                  className="p-1.5 rounded-full glass-clear hover:glass-frosted text-gray-400 hover:text-white transition-colors"
+                  className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors"
                 >
                   <X size={18} />
                 </button>
@@ -1826,7 +1943,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
               {trashedFiles.length === 0 ? (
-                <div className="text-center py-12 text-gray-400 text-xs">
+                <div className="text-center py-12 text-slate-500 dark:text-gray-400 text-xs">
                   Recently Deleted is empty for this pad.
                 </div>
               ) : (
@@ -1837,18 +1954,18 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                   return (
                     <div
                       key={f.fileId}
-                      className="p-3.5 rounded-2xl glass-clear border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="p-3.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-white truncate">{f.fileName}</p>
-                        <p className="text-[11px] font-mono text-gray-400 mt-0.5">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{f.fileName}</p>
+                        <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400 mt-0.5">
                           {formatSize(f.fileSize)} • Auto-deletes in ~{hoursLeft}h
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           onClick={() => restoreFile(f)}
-                          className="px-3 py-1.5 rounded-xl bg-white text-black hover:bg-gray-200 text-xs font-bold flex items-center gap-1.5"
+                          className="px-3 py-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 dark:bg-white dark:text-black dark:hover:bg-gray-200 text-xs font-bold flex items-center gap-1.5"
                         >
                           <RotateCcw size={12} /> Restore
                         </button>
@@ -1857,7 +1974,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                             const ok = await confirm({ title: "Delete Forever", message: `Permanently delete "${f.fileName}"?` });
                             if (ok) await permanentlyDeleteFile(f);
                           }}
-                          className="p-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20"
+                          className="p-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-500/20"
                           title="Delete Forever"
                         >
                           <Trash size={13} />

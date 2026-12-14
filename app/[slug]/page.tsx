@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { doc, onSnapshot, setDoc, getDoc, deleteDoc } from "firebase/firestore";
-import { FileText, Search, Shield, Clock, Unlock, Lock, EyeOff, Save, Key, User, ArrowLeft, Trash, Eye, Ghost, Settings, ChevronLeft, Play, X, Share2, UploadCloud, Sun, Moon, Copy, CheckSquare, Clipboard, ChevronDown, FileCode, Columns2, Wand2 } from "lucide-react";
+import { FileText, Search, Shield, Clock, Unlock, Lock, EyeOff, Save, Key, User, ArrowLeft, Trash, Eye, Ghost, Settings, ChevronLeft, Play, X, Share2, UploadCloud, Sun, Moon, Copy, CheckSquare, Clipboard, ChevronDown, FileCode, Columns2, Wand2, Maximize2, Minimize2 } from "lucide-react";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import PadFiles from "@/components/PadFiles";
@@ -632,16 +632,32 @@ export default function NotePage() {
           >
             <Share2 size={17} />
           </button>
-          <span className={`hidden sm:flex text-xs font-semibold px-3 py-1.5 rounded-full items-center gap-1.5 border ${
+          <span className={`hidden sm:flex text-xs font-semibold px-3 py-1.5 rounded-full items-center gap-2 border ${
             connectionStatus === 'Synced' 
-              ? 'glass-clear border-emerald-500/30 text-emerald-400' 
+              ? 'glass-clear border-emerald-500/30 text-emerald-700 dark:text-emerald-400' 
               : connectionStatus === 'Saving...' 
-              ? 'glass-clear border-yellow-500/30 text-yellow-400 animate-pulse' 
+              ? 'glass-clear border-yellow-500/30 text-yellow-700 dark:text-yellow-400' 
               : connectionStatus === 'Connecting...' 
-              ? 'glass-clear border-orange-500/30 text-orange-400' 
-              : 'glass-clear border-red-500/30 text-red-400'
+              ? 'glass-clear border-orange-500/30 text-orange-600 dark:text-orange-400' 
+              : 'glass-clear border-red-500/30 text-red-600 dark:text-red-400'
           }`}>
-            {isBurned ? "🔥 Burned" : connectionStatus === "Synced" ? "🟢 Synced" : connectionStatus === "Saving..." ? "🟡 Saving..." : connectionStatus === "Connecting..." ? "🟠 Connecting..." : connectionStatus === "Offline" ? "🔴 Offline" : "🔴 Sync Error"}
+            <span className="relative flex h-2 w-2">
+              {(connectionStatus === "Synced" || connectionStatus === "Saving..." || connectionStatus === "Connecting...") && (
+                <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                  connectionStatus === "Synced" ? "bg-emerald-500" : connectionStatus === "Saving..." ? "bg-yellow-500" : "bg-orange-500"
+                }`} />
+              )}
+              <span className={`relative inline-flex rounded-full h-2 w-2 ${
+                isBurned || connectionStatus === "Offline" || connectionStatus === "Sync Error"
+                  ? "bg-red-500"
+                  : connectionStatus === "Synced"
+                  ? "bg-emerald-500"
+                  : connectionStatus === "Saving..."
+                  ? "bg-yellow-500"
+                  : "bg-orange-500"
+              }`} />
+            </span>
+            <span>{isBurned ? "Burned" : connectionStatus}</span>
           </span>
           {/* Independent Editor Canvas Theme Toggle */}
           <button
@@ -896,32 +912,46 @@ export default function NotePage() {
                 </div>
               </div>
 
-              {/* Minimalist Glassy Live Word & Character Stats Pill in Top-Right Corner */}
-              <div
-                className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-sm font-medium border shadow-sm backdrop-blur-md select-none transition-all ${
-                  editorTheme === 'light'
-                    ? 'bg-slate-100/90 text-slate-700 border-slate-300 shadow-[0_2px_8px_rgba(0,0,0,0.04)]'
-                    : 'glass-clear text-gray-300 border-white/15 shadow-[0_4px_16px_rgba(0,0,0,0.3)]'
-                }`}
-                title="Live Document Statistics"
-              >
-                <span className="flex items-center gap-1.5">
-                  <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                    {wordCount.toLocaleString()}
+              {/* Right Controls: Live Word & Character Stats Pill + Zen Mode Toggle */}
+              <div className="flex items-center gap-2">
+                <div
+                  className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-sm font-medium border shadow-sm backdrop-blur-md select-none transition-all ${
+                    editorTheme === 'light'
+                      ? 'bg-slate-100/90 text-slate-700 border-slate-300 shadow-[0_2px_8px_rgba(0,0,0,0.04)]'
+                      : 'glass-clear text-gray-300 border-white/15 shadow-[0_4px_16px_rgba(0,0,0,0.3)]'
+                  }`}
+                  title="Live Document Statistics"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                      {wordCount.toLocaleString()}
+                    </span>
+                    <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
+                      {wordCount === 1 ? 'word' : 'words'}
+                    </span>
                   </span>
-                  <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
-                    {wordCount === 1 ? 'word' : 'words'}
+                  <span className={`w-1 h-1 rounded-full ${editorTheme === 'light' ? 'bg-slate-300' : 'bg-white/25'}`} />
+                  <span className="flex items-center gap-1.5">
+                    <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                      {charCount.toLocaleString()}
+                    </span>
+                    <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
+                      {charCount === 1 ? 'char' : 'chars'}
+                    </span>
                   </span>
-                </span>
-                <span className={`w-1 h-1 rounded-full ${editorTheme === 'light' ? 'bg-slate-300' : 'bg-white/25'}`} />
-                <span className="flex items-center gap-1.5">
-                  <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                    {charCount.toLocaleString()}
-                  </span>
-                  <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
-                    {charCount === 1 ? 'char' : 'chars'}
-                  </span>
-                </span>
+                </div>
+
+                <button
+                  onClick={() => setDistractionFree(!distractionFree)}
+                  className={`p-2 rounded-full border transition-all ${
+                    editorTheme === 'light'
+                      ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                      : 'glass-clear text-gray-300 hover:text-white border-white/15 hover:bg-white/10'
+                  }`}
+                  title={distractionFree ? "Exit Zen / Focus Mode" : "Zen / Focus Mode (Hide Header)"}
+                >
+                  {distractionFree ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                </button>
               </div>
             </div>
 

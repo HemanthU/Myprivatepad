@@ -52,17 +52,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast, dismiss }}>
       {children}
-      <div className="fixed bottom-6 right-6 z-[200] flex flex-col gap-3 pointer-events-none">
+      <div className="fixed bottom-6 right-6 z-[200] flex flex-col gap-2.5 pointer-events-none max-w-sm">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="flex items-center gap-3 bg-card border border-border shadow-xl rounded-2xl px-5 py-4 min-w-[250px] animate-in slide-in-from-right-8 fade-in duration-300 pointer-events-auto"
+            onClick={() => dismiss(t.id)}
+            className="relative overflow-hidden cursor-pointer flex items-center gap-3 glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300/80 dark:border-white/20 shadow-2xl rounded-2xl px-4.5 py-3.5 min-w-[240px] animate-in slide-in-from-right-8 fade-in duration-200 pointer-events-auto"
           >
-            {t.type === "success" && <CheckCircle2 className="text-green-500" size={20} />}
-            {t.type === "error" && <XCircle className="text-red-500" size={20} />}
-            {t.type === "info" && <Info className="text-white" size={20} />}
-            {t.type === "loading" && <Loader2 className="text-gray-500 animate-spin" size={20} />}
-            <span className="font-semibold text-sm text-foreground">{t.message}</span>
+            {t.type === "success" && <CheckCircle2 className="text-emerald-600 dark:text-emerald-400 shrink-0" size={18} />}
+            {t.type === "error" && <XCircle className="text-red-600 dark:text-red-400 shrink-0" size={18} />}
+            {t.type === "info" && <Info className="text-slate-700 dark:text-white shrink-0" size={18} />}
+            {t.type === "loading" && <Loader2 className="text-slate-500 dark:text-gray-400 animate-spin shrink-0" size={18} />}
+            <span className="font-semibold text-xs sm:text-sm text-slate-900 dark:text-white">{t.message}</span>
+            {t.duration && t.duration > 0 && (
+              <div
+                className="absolute bottom-0 left-0 h-[2px] bg-slate-900/30 dark:bg-white/40"
+                style={{ animation: `toastShrink ${t.duration}ms linear forwards` }}
+              />
+            )}
           </div>
         ))}
       </div>
