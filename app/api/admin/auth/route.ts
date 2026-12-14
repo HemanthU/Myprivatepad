@@ -13,27 +13,34 @@ export async function POST(req: Request) {
     if (password === "sams") {
       const sessionId = crypto.randomUUID();
       const now = new Date().toISOString();
-      
-      // Create session in Firestore
-      await setDoc(doc(db, "adminSessions", sessionId), {
-        sessionId,
-        status: "active",
-        startedAt: now,
-        lastActivity: now,
-      });
+
+      // Best-effort Firestore session/audit logging (don't block login if rules deny client SDK)
+      try {
+        await setDoc(doc(db, "adminSessions", sessionId), {
+          sessionId,
+          status: "active",
+          startedAt: now,
+          lastActivity: now,
+        });
+      } catch {
+        // JWT cookie remains the authoritative session
+      }
 
       const token = await signAdminToken(sessionId);
-      
+      const isHttps =
+        req.url.startsWith("https://") ||
+        req.headers.get("x-forwarded-proto") === "https";
+
       const cookieStore = await cookies();
       cookieStore.set("padx_admin_token", token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
+        secure: isHttps,
+        sameSite: "lax",
         maxAge: 60 * 60 * 24, // 24 hours
         path: "/",
       });
 
-      await logAdminAction("Admin login", "system", {}, sessionId);
+      logAdminAction("Admin login", "system", {}, sessionId).catch(() => {});
 
       return NextResponse.json({ success: true, sessionId });
     }

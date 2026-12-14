@@ -3,7 +3,10 @@ import { db } from "@/lib/firebase";
 import JSZip from "jszip";
 
 export const CHUNK_SIZE = 700 * 1024;
-export const MAX_FILE_SIZE = 20 * 1024 * 1024;
+// Max file size: 100MB (up to ~146 Firestore chunks with auto-retry)
+export const MAX_FILE_SIZE = 100 * 1024 * 1024;
+// 24 hours retention for Recently Deleted bin
+export const TRASH_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export type FileMetadata = {
   fileId: string;
@@ -21,7 +24,82 @@ export type FileMetadata = {
   isFavorite?: boolean;
   tags?: string[];
   chunkCount?: number;
+  deletedAt?: string | null;
 };
+
+/** Exponential-backoff retry helper for resilient chunk uploads & downloads */
+export async function withRetry<T>(
+  fn: () => Promise<T>,
+  retries: number = 3,
+  baseDelayMs: number = 300
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, baseDelayMs * Math.pow(2, attempt)));
+      }
+    }
+  }
+  throw lastError;
+}
+
+/** Client-side image compression via Canvas before chunking */
+export async function compressImageFile(file: File, maxDim = 1920, quality = 0.82): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml" || file.type === "image/gif") {
+    return file;
+  }
+  if (file.size < 250 * 1024) return file; // Already small (<250KB)
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      const outType = file.type === "image/png" ? "image/webp" : "image/jpeg";
+      canvas.toBlob(
+        (blob) => {
+          if (!blob || blob.size >= file.size) {
+            resolve(file);
+            return;
+          }
+          const ext = outType === "image/webp" ? ".webp" : ".jpg";
+          const baseName = file.name.replace(/\.[^.]+$/, "");
+          resolve(new File([blob], `${baseName}${ext}`, { type: outType }));
+        },
+        outType,
+        quality
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+}
 
 export type SharedFileLink = {
   id: string;
@@ -183,18 +261,26 @@ export async function assembleFileBlob(
   const chunkCount = file.chunkCount || 1;
   let completedCount = 0;
 
-  const chunkPromises = Array.from({ length: chunkCount }, (_, i) =>
-    getDoc(doc(db, "files", file.fileId, "chunks", i.toString())).then((snap) => {
+  // Worker pool (concurrency 6) + automatic 3x retry per chunk
+  const indices = Array.from({ length: chunkCount }, (_, i) => i);
+  const chunkArrays: Uint8Array[] = new Array(chunkCount);
+  const concurrency = Math.min(6, chunkCount);
+
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (indices.length > 0) {
+      const i = indices.shift()!;
+      const snap = await withRetry(() =>
+        getDoc(doc(db, "files", file.fileId, "chunks", i.toString()))
+      );
+      chunkArrays[i] = snap.exists()
+        ? base64ToUint8(snap.data().data as string)
+        : new Uint8Array(0);
       completedCount++;
       if (onProgress) onProgress(Math.round((completedCount / chunkCount) * 100));
-      if (snap.exists()) {
-        return base64ToUint8(snap.data().data as string);
-      }
-      return new Uint8Array(0);
-    })
-  );
+    }
+  });
 
-  const chunkArrays = await Promise.all(chunkPromises);
+  await Promise.all(workers);
   const blob = new Blob(chunkArrays as BlobPart[], {
     type: file.fileType || "application/octet-stream",
   });

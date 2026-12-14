@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
 import { useToast } from "@/hooks/useToast";
@@ -14,24 +14,30 @@ import JSZip from "jszip";
 import {
   CHUNK_SIZE,
   MAX_FILE_SIZE,
+  TRASH_RETENTION_MS,
   FileMetadata,
   SharedFileLink,
   PptxSlide,
   uint8ToBase64,
-  base64ToUint8,
   formatSize,
   getFileCategory,
+  assembleFileBlob,
   parsePptxSlides,
   hashPasscode,
   triggerBrowserDownload,
+  withRetry,
+  compressImageFile,
 } from "@/lib/fileUtils";
 
 export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: boolean }) {
   const [files, setFiles] = useState<FileMetadata[]>([]);
+  const [trashedFiles, setTrashedFiles] = useState<FileMetadata[]>([]);
+  const [showTrashBin, setShowTrashBin] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState<{ id: string; name: string; progress: number }[]>([]);
   const [search, setSearch] = useState("");
   const [encryptUploads, setEncryptUploads] = useState(false);
   const [burnUploads, setBurnUploads] = useState(false);
+  const [compressImages, setCompressImages] = useState(true);
   const [previewFile, setPreviewFile] = useState<FileMetadata | null>(null);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
@@ -73,14 +79,50 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     setCanNativeShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
   }, []);
 
+  const permanentlyDeleteFile = useCallback(async (file: FileMetadata, silent = false) => {
+    if (blobCache.current.has(file.fileId)) {
+      const url = blobCache.current.get(file.fileId)!;
+      if (url.startsWith("blob:")) window.URL.revokeObjectURL(url);
+      blobCache.current.delete(file.fileId);
+    }
+
+    if (file.chunkCount) {
+      const deletePromises = [];
+      for (let i = 0; i < file.chunkCount; i++) {
+        deletePromises.push(deleteDoc(doc(db, "files", file.fileId, "chunks", i.toString())));
+      }
+      await Promise.all(deletePromises);
+    }
+    await deleteDoc(doc(db, "files", file.fileId));
+    if (!silent) toast(`"${file.fileName}" permanently deleted.`, "success");
+  }, [toast]);
+
   useEffect(() => {
     const q = query(collection(db, "files"), where("padId", "==", slug));
     const unsubscribe = onSnapshot(q, (snap) => {
       const fetched = snap.docs.map((d) => d.data() as FileMetadata);
-      setFiles(fetched.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()));
+      const now = Date.now();
+      const active: FileMetadata[] = [];
+      const trashed: FileMetadata[] = [];
+
+      for (const f of fetched) {
+        if (f.deletedAt) {
+          const age = now - new Date(f.deletedAt).getTime();
+          if (age > TRASH_RETENTION_MS) {
+            permanentlyDeleteFile(f, true).catch(() => {});
+          } else {
+            trashed.push(f);
+          }
+        } else {
+          active.push(f);
+        }
+      }
+
+      setFiles(active.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()));
+      setTrashedFiles(trashed.sort((a, b) => new Date(b.deletedAt!).getTime() - new Date(a.deletedAt!).getTime()));
     });
     return unsubscribe;
-  }, [slug]);
+  }, [slug, permanentlyDeleteFile]);
 
   // Listen to active shared links for this pad
   useEffect(() => {
@@ -135,9 +177,11 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
   const onDrop = useCallback(
     (acceptedFiles: File[]) => {
-      acceptedFiles.forEach(async (file) => {
+      acceptedFiles.forEach(async (rawFile) => {
+        const file = compressImages ? await compressImageFile(rawFile) : rawFile;
+
         if (file.size > MAX_FILE_SIZE) {
-          toast(`"${file.name}" is too large. Max 20MB per file.`, "error");
+          toast(`"${file.name}" is too large. Max 100MB per file.`, "error");
           return;
         }
 
@@ -170,9 +214,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               totalViews: 0,
               totalDownloads: 0,
             };
-            await setDoc(doc(db, "files", fileId), metadata);
+            await withRetry(() => setDoc(doc(db, "files", fileId), metadata));
           } else {
-            // High-speed parallel chunked upload via native blob slicing & pooled network streaming
+            // High-speed parallel chunked upload with auto-retry (3x per chunk)
             const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
             const metadata: FileMetadata = {
               fileId,
@@ -190,7 +234,6 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               chunkCount: totalChunks,
             };
 
-            // Slice & convert all chunks with native ArrayBuffer + uint8ToBase64 (100x faster than FileReader readAsDataURL)
             const chunkPromises = Array.from({ length: totalChunks }, async (_, i) => {
               const start = i * CHUNK_SIZE;
               const end = Math.min(start + CHUNK_SIZE, file.size);
@@ -202,14 +245,15 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
             const processedChunks = await Promise.all(chunkPromises);
 
-            // Parallel worker pool (concurrency 6) to avoid browser connection pool exhaustion
             let completed = 0;
             const concurrency = 6;
             const queue = [...processedChunks];
             const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
               while (queue.length > 0) {
                 const chunk = queue.shift()!;
-                await setDoc(doc(db, "files", fileId, "chunks", chunk.index.toString()), { data: chunk.base64 });
+                await withRetry(() =>
+                  setDoc(doc(db, "files", fileId, "chunks", chunk.index.toString()), { data: chunk.base64 })
+                );
                 completed++;
                 const progress = Math.min(95, Math.round((completed / totalChunks) * 95));
                 setUploadingFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, progress } : f)));
@@ -217,7 +261,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             });
 
             await Promise.all([
-              setDoc(doc(db, "files", fileId), metadata),
+              withRetry(() => setDoc(doc(db, "files", fileId), metadata)),
               ...workers
             ]);
           }
@@ -230,10 +274,35 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         }
       });
     },
-    [slug, encryptUploads, burnUploads]
+    [slug, encryptUploads, burnUploads, compressImages, toast]
   );
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({ onDrop, noClick: false });
+
+  // Ctrl+V paste file/screenshot directly on Files tab
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const pastedFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].kind === "file") {
+          const f = items[i].getAsFile();
+          if (f) pastedFiles.push(f);
+        }
+      }
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        onDrop(pastedFiles);
+      }
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [onDrop]);
 
   useEffect(() => {
     const handleShortcut = (e: KeyboardEvent) => {
@@ -247,75 +316,60 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   }, [open]);
 
   const deleteFile = async (file: FileMetadata) => {
-    const confirmed = await confirm({ title: "Delete File", message: `Delete "${file.fileName}" permanently?` });
+    if (file.isBurnAfterRead) {
+      await permanentlyDeleteFile(file);
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Move to Recently Deleted",
+      message: `Move "${file.fileName}" to Recently Deleted? It will be kept in this pad's bin for 24 hours before permanent deletion.`,
+    });
     if (!confirmed) return;
 
-    // Purge cached blob
-    if (blobCache.current.has(file.fileId)) {
-      const url = blobCache.current.get(file.fileId)!;
-      if (url.startsWith("blob:")) window.URL.revokeObjectURL(url);
-      blobCache.current.delete(file.fileId);
-    }
-
-    if (file.chunkCount) {
-      const deletePromises = [];
-      for (let i = 0; i < file.chunkCount; i++) {
-        deletePromises.push(deleteDoc(doc(db, "files", file.fileId, "chunks", i.toString())));
-      }
-      await Promise.all(deletePromises);
-    }
-    await deleteDoc(doc(db, "files", file.fileId));
-    toast(`"${file.fileName}" deleted.`, "success");
+    await setDoc(doc(db, "files", file.fileId), { ...file, deletedAt: new Date().toISOString() }, { merge: true });
+    toast(`"${file.fileName}" moved to Recently Deleted (24h).`, "success");
   };
 
-  /** Parallel high-speed chunk assembly with in-memory caching */
+  const restoreFile = async (file: FileMetadata) => {
+    await setDoc(doc(db, "files", file.fileId), { ...file, deletedAt: null }, { merge: true });
+    toast(`"${file.fileName}" restored!`, "success");
+  };
+
+  const emptyTrashBin = async () => {
+    if (trashedFiles.length === 0) return;
+    const confirmed = await confirm({
+      title: "Empty Recently Deleted",
+      message: `Permanently delete all ${trashedFiles.length} file(s) from this pad's bin? This cannot be undone.`,
+    });
+    if (!confirmed) return;
+    for (const f of trashedFiles) {
+      await permanentlyDeleteFile(f, true);
+    }
+    toast("Recently Deleted bin emptied.", "success");
+  };
+
+  /** Parallel high-speed chunk assembly with in-memory caching + auto-retry */
   const fetchFileBlob = async (file: FileMetadata, onProgress?: (p: number) => void): Promise<string> => {
-    // 0ms Cache Hit
     if (blobCache.current.has(file.fileId)) {
       if (onProgress) onProgress(100);
       return blobCache.current.get(file.fileId)!;
     }
 
-    if (!file.chunkCount) {
-      if (file.downloadUrl) {
-        blobCache.current.set(file.fileId, file.downloadUrl);
-        if (onProgress) onProgress(100);
-        return file.downloadUrl;
-      }
-    }
-
-    const chunkCount = file.chunkCount || 1;
-    let completedCount = 0;
-
-    // Concurrent parallel fetch of all chunks via Promise.all
-    const chunkPromises = Array.from({ length: chunkCount }, (_, i) =>
-      getDoc(doc(db, "files", file.fileId, "chunks", i.toString())).then((snap) => {
-        completedCount++;
-        if (onProgress) onProgress(Math.round((completedCount / chunkCount) * 100));
-        if (snap.exists()) {
-          return base64ToUint8(snap.data().data as string);
-        }
-        return new Uint8Array(0);
-      })
-    );
-
-    const chunkArrays = await Promise.all(chunkPromises);
-    const blob = new Blob(chunkArrays as BlobPart[], { type: file.fileType || "application/octet-stream" });
-    const url = window.URL.createObjectURL(blob);
+    const { url } = await assembleFileBlob(file, onProgress);
     blobCache.current.set(file.fileId, url);
     return url;
   };
 
   const getFileIcon = (type: string, fileName: string = "") => {
     const cat = getFileCategory(type, fileName);
-    if (cat === "image") return <ImageIcon size={22} className="text-white/90" />;
-    if (cat === "audio") return <Music size={22} className="text-white/90" />;
-    if (cat === "video") return <Video size={22} className="text-white/90" />;
-    if (cat === "pdf") return <FileText size={22} className="text-white/90" />;
-    if (cat === "office") return <FileText size={22} className="text-white/90" />;
-    if (cat === "text") return <Code size={22} className="text-white/90" />;
-    if (cat === "archive") return <Archive size={22} className="text-white/90" />;
-    return <FileIcon size={22} className="text-white/70" />;
+    if (cat === "image") return <ImageIcon size={22} className="text-slate-800 dark:text-white/90" />;
+    if (cat === "audio") return <Music size={22} className="text-slate-800 dark:text-white/90" />;
+    if (cat === "video") return <Video size={22} className="text-slate-800 dark:text-white/90" />;
+    if (cat === "pdf") return <FileText size={22} className="text-slate-800 dark:text-white/90" />;
+    if (cat === "office") return <FileText size={22} className="text-slate-800 dark:text-white/90" />;
+    if (cat === "text") return <Code size={22} className="text-slate-800 dark:text-white/90" />;
+    if (cat === "archive") return <Archive size={22} className="text-slate-800 dark:text-white/90" />;
+    return <FileIcon size={22} className="text-slate-600 dark:text-white/70" />;
   };
 
   const handlePreview = async (file: FileMetadata) => {
@@ -555,30 +609,23 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const handleBulkDelete = async () => {
     if (selectedFileIds.length === 0) return;
     const confirmed = await confirm({
-      title: "Delete Selected Files",
-      message: `Permanently delete ${selectedFileIds.length} selected file(s)?`,
+      title: "Move Selected to Recently Deleted",
+      message: `Move ${selectedFileIds.length} selected file(s) to Recently Deleted (kept for 24 hours)?`,
     });
     if (!confirmed) return;
 
     const toDelete = files.filter((f) => selectedFileIds.includes(f.fileId));
+    const nowIso = new Date().toISOString();
     for (const file of toDelete) {
-      if (blobCache.current.has(file.fileId)) {
-        const url = blobCache.current.get(file.fileId)!;
-        if (url.startsWith("blob:")) window.URL.revokeObjectURL(url);
-        blobCache.current.delete(file.fileId);
+      if (file.isBurnAfterRead) {
+        await permanentlyDeleteFile(file, true);
+      } else {
+        await setDoc(doc(db, "files", file.fileId), { ...file, deletedAt: nowIso }, { merge: true });
       }
-      if (file.chunkCount) {
-        await Promise.all(
-          Array.from({ length: file.chunkCount }, (_, i) =>
-            deleteDoc(doc(db, "files", file.fileId, "chunks", i.toString()))
-          )
-        );
-      }
-      await deleteDoc(doc(db, "files", file.fileId));
     }
     setSelectedFileIds([]);
     setSelectionMode(false);
-    toast(`Deleted ${toDelete.length} file(s).`, "success");
+    toast(`Moved ${toDelete.length} file(s) to Recently Deleted (24h).`, "success");
   };
 
   const toggleFileSelection = (fileId: string) => {
@@ -618,21 +665,22 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   });
 
   const getCategoryBadge = (cat: string) => {
+    const cls = "px-2 py-0.5 rounded-md bg-slate-900/10 dark:bg-white/10 border border-slate-300 dark:border-white/20 text-slate-900 dark:text-white text-[10px] font-bold uppercase tracking-wider";
     switch (cat) {
       case "image":
-        return <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-white text-[10px] font-bold uppercase tracking-wider">Image</span>;
+        return <span className={cls}>Image</span>;
       case "audio":
-        return <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-white text-[10px] font-bold uppercase tracking-wider">Audio</span>;
+        return <span className={cls}>Audio</span>;
       case "video":
-        return <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-white text-[10px] font-bold uppercase tracking-wider">Video</span>;
+        return <span className={cls}>Video</span>;
       case "pdf":
       case "office":
       case "text":
-        return <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-white text-[10px] font-bold uppercase tracking-wider">Document</span>;
+        return <span className={cls}>Document</span>;
       case "archive":
-        return <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-white text-[10px] font-bold uppercase tracking-wider">Archive</span>;
+        return <span className={cls}>Archive</span>;
       default:
-        return <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-gray-400 text-[10px] font-bold uppercase tracking-wider">File</span>;
+        return <span className="px-2 py-0.5 rounded-md bg-slate-900/5 dark:bg-white/5 border border-slate-300 dark:border-white/10 text-slate-600 dark:text-gray-400 text-[10px] font-bold uppercase tracking-wider">File</span>;
     }
   };
 
@@ -642,9 +690,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     return (
       <div
         onClick={() => selectionMode && toggleFileSelection(f.fileId)}
-        className={`flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 py-3.5 items-start sm:items-center transition-colors group border-b border-white/[0.06] last:border-b-0 ${
+        className={`flex flex-col sm:grid sm:grid-cols-12 gap-3 px-4 sm:px-5 py-3.5 items-start sm:items-center transition-colors group border-b border-slate-200 dark:border-white/[0.06] last:border-b-0 ${
           selectionMode ? "cursor-pointer" : ""
-        } ${isSelected ? "bg-white/10" : "hover:bg-white/[0.04]"}`}
+        } ${isSelected ? "bg-slate-900/10 dark:bg-white/10" : "hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.04]"}`}
       >
         {/* Name & Icon */}
         <div className="sm:col-span-5 flex items-center gap-3 w-full min-w-0">
@@ -652,12 +700,12 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); toggleFileSelection(f.fileId); }}
-              className="text-white shrink-0"
+              className="text-slate-900 dark:text-white shrink-0"
             >
-              {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-gray-400" />}
+              {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-slate-400 dark:text-gray-400" />}
             </button>
           )}
-          <div className="w-9 h-9 rounded-xl glass-clear flex items-center justify-center shrink-0 border border-white/10 overflow-hidden">
+          <div className="w-9 h-9 rounded-xl glass-clear flex items-center justify-center shrink-0 border border-slate-300/70 dark:border-white/10 overflow-hidden">
             {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
               <img src={f.downloadUrl} alt={f.fileName} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
             ) : (
@@ -666,17 +714,17 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm text-foreground truncate cursor-pointer hover:text-white transition-colors" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>
+              <span className="font-semibold text-sm text-foreground truncate cursor-pointer hover:opacity-75 transition-opacity" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>
                 {f.fileName}
               </span>
-              {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-white shrink-0" /></span>}
-              {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-400 shrink-0" /></span>}
-              {f.chunkCount && <span className="text-[9px] text-white/80 font-mono px-1 py-0.2 rounded glass-clear shrink-0">{f.chunkCount}x</span>}
+              {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-slate-700 dark:text-white shrink-0" /></span>}
+              {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-500 dark:text-orange-400 shrink-0" /></span>}
+              {f.chunkCount && <span className="text-[9px] text-slate-700 dark:text-white/80 font-mono px-1 py-0.2 rounded glass-clear shrink-0">{f.chunkCount}x</span>}
             </div>
             {f.tags && f.tags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-1">
                 {f.tags.map((t) => (
-                  <span key={t} className="px-1.5 py-0.2 glass-clear text-white/90 rounded text-[9px] font-medium flex items-center gap-1 border border-white/15">
+                  <span key={t} className="px-1.5 py-0.2 glass-clear text-slate-800 dark:text-white/90 rounded text-[9px] font-medium flex items-center gap-1 border border-slate-300 dark:border-white/15">
                     {t}
                     <X size={9} className="cursor-pointer opacity-50 hover:opacity-100 transition-opacity" onClick={(e) => { e.stopPropagation(); removeTag(f, t); }} />
                   </span>
@@ -692,9 +740,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         </div>
 
         {/* Size & Date */}
-        <div className="sm:col-span-2 flex items-center gap-2 text-xs font-mono text-gray-400">
+        <div className="sm:col-span-2 flex items-center gap-2 text-xs font-mono text-slate-600 dark:text-gray-400">
           <span>{formatSize(f.fileSize)}</span>
-          <span className="text-gray-600 dark:text-gray-500">•</span>
+          <span className="text-slate-400 dark:text-gray-500">•</span>
           <span className="text-[11px] truncate">{formatDistanceToNow(new Date(f.uploadedAt))} ago</span>
         </div>
 
@@ -703,25 +751,25 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           <button 
             onClick={() => handlePreview(f)} 
             disabled={previewLoading === f.fileId} 
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/30 text-xs font-semibold transition-all shadow-sm disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/10 hover:bg-slate-900/20 dark:bg-white/15 dark:hover:bg-white/25 text-slate-900 dark:text-white border border-slate-300 dark:border-white/30 text-xs font-semibold transition-all shadow-sm disabled:opacity-50"
             title="Instant Preview"
           >
             {previewLoading === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
             <span>{previewLoading === f.fileId ? "Loading..." : "Preview"}</span>
           </button>
-          <button onClick={() => openShareModal([f])} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-white transition-colors border border-white/10" title="Share File">
+          <button onClick={() => openShareModal([f])} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors border border-slate-300/70 dark:border-white/10" title="Share File">
             <Share2 size={13} />
           </button>
-          <button onClick={() => handleDownload(f)} disabled={downloadingFileId === f.fileId} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-white transition-colors border border-white/10 disabled:opacity-50" title="Download">
+          <button onClick={() => handleDownload(f)} disabled={downloadingFileId === f.fileId} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors border border-slate-300/70 dark:border-white/10 disabled:opacity-50" title="Download">
             {downloadingFileId === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Download size={14} />}
           </button>
-          <button onClick={() => toggleFavorite(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-yellow-400 transition-colors border border-white/10" title="Favorite">
-            <Star size={14} className={f.isFavorite ? "fill-yellow-400 text-yellow-400" : ""} />
+          <button onClick={() => toggleFavorite(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-yellow-500 transition-colors border border-slate-300/70 dark:border-white/10" title="Favorite">
+            <Star size={14} className={f.isFavorite ? "fill-yellow-400 text-yellow-500 dark:text-yellow-400" : ""} />
           </button>
-          <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-white transition-colors border border-white/10" title="Add Tag">
+          <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors border border-slate-300/70 dark:border-white/10" title="Add Tag">
             <Tag size={13} />
           </button>
-          <button onClick={() => deleteFile(f)} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition-colors border border-red-500/20" title="Delete">
+          <button onClick={() => deleteFile(f)} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 rounded-xl transition-colors border border-red-500/20" title="Move to Bin (24h)">
             <Trash size={13} />
           </button>
         </div>
@@ -737,21 +785,21 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         onClick={() => selectionMode && toggleFileSelection(f.fileId)}
         className={`glass-frosted border rounded-2xl p-4.5 flex flex-col hover:shadow-2xl transition-all duration-200 group relative overflow-hidden ${
           selectionMode ? "cursor-pointer" : ""
-        } ${isSelected ? "border-white/60 bg-white/10" : "border-white/12 hover:border-white/30"}`}
+        } ${isSelected ? "border-slate-900/60 dark:border-white/60 bg-slate-900/10 dark:bg-white/10" : "border-slate-300/70 dark:border-white/12 hover:border-slate-400 dark:hover:border-white/30"}`}
       >
-        <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
+        <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-slate-400/30 dark:via-white/30 to-transparent pointer-events-none" />
         <div className="flex items-start justify-between mb-3">
           <div className="flex items-center gap-2.5">
             {selectionMode && (
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); toggleFileSelection(f.fileId); }}
-                className="text-white shrink-0"
+                className="text-slate-900 dark:text-white shrink-0"
               >
-                {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-gray-400" />}
+                {isSelected ? <CheckSquare size={17} /> : <Square size={17} className="text-slate-400 dark:text-gray-400" />}
               </button>
             )}
-            <div className="p-2.5 glass-clear rounded-xl overflow-hidden flex items-center justify-center w-11 h-11 shrink-0 border border-white/10">
+            <div className="p-2.5 glass-clear rounded-xl overflow-hidden flex items-center justify-center w-11 h-11 shrink-0 border border-slate-300/70 dark:border-white/10">
               {category === "image" && f.downloadUrl?.startsWith("data:") && !f.isEncrypted ? (
                 <img src={f.downloadUrl} alt={f.fileName} className="w-10 h-10 object-cover rounded-md" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
               ) : (
@@ -761,46 +809,46 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           </div>
           <div className="flex gap-1.5 items-center ml-2" onClick={(e) => e.stopPropagation()}>
             {getCategoryBadge(category)}
-            {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-white" /></span>}
-            {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-400" /></span>}
-            {f.chunkCount && <span className="text-[9px] text-white/80 font-mono px-1.5 py-0.5 rounded glass-clear">{f.chunkCount}x</span>}
-            <button onClick={() => toggleFavorite(f)} className="p-1 hover:bg-white/10 rounded-lg transition-colors">
-              <Star size={14} className={f.isFavorite ? "fill-yellow-400 text-yellow-400" : "text-gray-400"} />
+            {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-slate-800 dark:text-white" /></span>}
+            {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-500 dark:text-orange-400" /></span>}
+            {f.chunkCount && <span className="text-[9px] text-slate-700 dark:text-white/80 font-mono px-1.5 py-0.5 rounded glass-clear">{f.chunkCount}x</span>}
+            <button onClick={() => toggleFavorite(f)} className="p-1 hover:bg-slate-900/10 dark:hover:bg-white/10 rounded-lg transition-colors">
+              <Star size={14} className={f.isFavorite ? "fill-yellow-400 text-yellow-500 dark:text-yellow-400" : "text-slate-400 dark:text-gray-400"} />
             </button>
           </div>
         </div>
-        <h4 className="font-semibold text-sm line-clamp-1 break-all mb-1 text-foreground cursor-pointer hover:text-white transition-colors" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>{f.fileName}</h4>
+        <h4 className="font-semibold text-sm line-clamp-1 break-all mb-1 text-foreground cursor-pointer hover:opacity-75 transition-opacity" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>{f.fileName}</h4>
 
         <div className="flex flex-wrap gap-1 mb-2 min-h-[20px]">
           {f.tags?.map((t) => (
-            <span key={t} className="px-2 py-0.5 glass-clear text-white/90 rounded-md text-[10px] font-medium flex items-center gap-1 border border-white/15">
+            <span key={t} className="px-2 py-0.5 glass-clear text-slate-800 dark:text-white/90 rounded-md text-[10px] font-medium flex items-center gap-1 border border-slate-300 dark:border-white/15">
               {t}
               <X size={10} className="cursor-pointer opacity-50 hover:opacity-100 transition-opacity" onClick={(e) => { e.stopPropagation(); removeTag(f, t); }} />
             </span>
           ))}
         </div>
 
-        <p className="text-xs text-gray-400 mb-3.5 font-mono">{formatSize(f.fileSize)} • {formatDistanceToNow(new Date(f.uploadedAt))} ago</p>
+        <p className="text-xs text-slate-600 dark:text-gray-400 mb-3.5 font-mono">{formatSize(f.fileSize)} • {formatDistanceToNow(new Date(f.uploadedAt))} ago</p>
 
-        <div className="mt-auto flex items-center gap-1.5 pt-2.5 border-t border-white/10" onClick={(e) => e.stopPropagation()}>
+        <div className="mt-auto flex items-center gap-1.5 pt-2.5 border-t border-slate-200 dark:border-white/10" onClick={(e) => e.stopPropagation()}>
           <button 
             onClick={() => handlePreview(f)} 
             disabled={previewLoading === f.fileId} 
-            className="flex-1 py-1.5 bg-white/15 hover:bg-white/25 text-white border border-white/30 rounded-xl text-xs font-semibold flex justify-center items-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
+            className="flex-1 py-1.5 bg-slate-900/10 hover:bg-slate-900/20 dark:bg-white/15 dark:hover:bg-white/25 text-slate-900 dark:text-white border border-slate-300 dark:border-white/30 rounded-xl text-xs font-semibold flex justify-center items-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
           >
             {previewLoading === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
             <span>{previewLoading === f.fileId ? "Loading..." : "Preview"}</span>
           </button>
-          <button onClick={() => openShareModal([f])} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-foreground transition-colors border border-white/10" title="Share File">
+          <button onClick={() => openShareModal([f])} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-foreground transition-colors border border-slate-300/70 dark:border-white/10" title="Share File">
             <Share2 size={13} />
           </button>
-          <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-foreground transition-colors border border-white/10" title="Add Tag">
+          <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-foreground transition-colors border border-slate-300/70 dark:border-white/10" title="Add Tag">
             <Tag size={13} />
           </button>
-          <button onClick={() => handleDownload(f)} disabled={downloadingFileId === f.fileId} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-gray-400 hover:text-foreground transition-colors border border-white/10 disabled:opacity-50" title="Download">
+          <button onClick={() => handleDownload(f)} disabled={downloadingFileId === f.fileId} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-foreground transition-colors border border-slate-300/70 dark:border-white/10 disabled:opacity-50" title="Download">
             {downloadingFileId === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           </button>
-          <button onClick={() => deleteFile(f)} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl transition-colors border border-red-500/20" title="Delete">
+          <button onClick={() => deleteFile(f)} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 rounded-xl transition-colors border border-red-500/20" title="Move to Bin (24h)">
             <Trash size={13} />
           </button>
         </div>
@@ -819,33 +867,33 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         {...getRootProps()}
         className={`w-full rounded-3xl p-8 sm:p-12 text-center cursor-pointer transition-all duration-300 relative overflow-hidden group glass-frosted border ${
           isDragActive 
-            ? "border-white/50 bg-white/10 shadow-[0_0_40px_rgba(255,255,255,0.1)] scale-[1.01]" 
-            : "border-white/15 hover:border-white/35 hover:shadow-[0_12px_40px_rgba(0,0,0,0.6)]"
+            ? "border-slate-900/50 dark:border-white/50 bg-slate-900/10 dark:bg-white/10 shadow-[0_0_40px_rgba(255,255,255,0.1)] scale-[1.01]" 
+            : "border-slate-300/80 dark:border-white/15 hover:border-slate-400 dark:hover:border-white/35 hover:shadow-[0_12px_40px_rgba(0,0,0,0.15)] dark:hover:shadow-[0_12px_40px_rgba(0,0,0,0.6)]"
         }`}
       >
-        <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
+        <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-slate-400/30 dark:via-white/30 to-transparent pointer-events-none" />
         <input {...getInputProps()} />
         <div className="flex flex-col items-center justify-center gap-4">
           <div className={`p-4 rounded-2xl transition-all duration-300 ${
             isDragActive 
-              ? "bg-white text-black scale-110 shadow-lg shadow-white/20" 
-              : "bg-white/10 text-white group-hover:scale-110 group-hover:bg-white/20"
+              ? "bg-slate-900 text-white dark:bg-white dark:text-black scale-110 shadow-lg" 
+              : "bg-slate-900/10 text-slate-900 dark:bg-white/10 dark:text-white group-hover:scale-110 group-hover:bg-slate-900/15 dark:group-hover:bg-white/20"
           }`}>
             <UploadCloud size={38} />
           </div>
           <div>
-            <p className="text-xl sm:text-2xl font-extrabold tracking-tight mb-1 text-white">
-              {isDragActive ? "Drop files to upload instantly" : "Drag & Drop any file here"}
+            <p className="text-xl sm:text-2xl font-extrabold tracking-tight mb-1 text-foreground">
+              {isDragActive ? "Drop files to upload instantly" : "Drag & Drop or Paste any file here"}
             </p>
-            <p className="text-gray-400 text-sm font-medium">
+            <p className="text-slate-600 dark:text-gray-400 text-sm font-medium">
               Images • Music • Video • PDF • Code • Documents • Archives
             </p>
-            <p className="text-xs text-white/60 font-mono mt-1.5 flex items-center justify-center gap-2">
-              <span>Fast Native Upload Engine</span>
+            <p className="text-xs text-slate-600 dark:text-white/60 font-mono mt-1.5 flex flex-wrap items-center justify-center gap-2">
+              <span>Auto-Retry Upload Engine</span>
               <span>•</span>
-              <span>Max 20MB</span>
+              <span>Max 100MB</span>
               <span>•</span>
-              <span className="px-2 py-0.5 rounded-md glass-clear text-[10px] uppercase font-sans tracking-wide">Ctrl + U</span>
+              <span className="px-2 py-0.5 rounded-md glass-clear border border-slate-300/70 dark:border-white/10 text-[10px] uppercase font-sans tracking-wide">Ctrl + U / Ctrl + V</span>
             </p>
           </div>
 
@@ -856,16 +904,16 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               onClick={() => setEncryptUploads(!encryptUploads)}
               className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
                 encryptUploads
-                  ? "bg-white/15 border-white text-white shadow-lg shadow-white/10"
-                  : "glass-clear border-white/10 text-gray-400 hover:text-white hover:border-white/20"
+                  ? "bg-slate-900/15 border-slate-900 text-slate-900 dark:bg-white/15 dark:border-white dark:text-white shadow-lg"
+                  : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
               }`}
             >
-              <Lock size={14} className={encryptUploads ? "text-white" : "text-gray-400"} />
+              <Lock size={14} className={encryptUploads ? "text-slate-900 dark:text-white" : "text-slate-500 dark:text-gray-400"} />
               <span>Vault Mode (AES-256)</span>
               <div className={`w-7 h-4 rounded-full transition-colors flex items-center p-0.5 ${
-                encryptUploads ? "bg-white justify-end" : "bg-gray-600/40 justify-start"
+                encryptUploads ? "bg-slate-900 dark:bg-white justify-end" : "bg-gray-400/40 dark:bg-gray-600/40 justify-start"
               }`}>
-                <div className="w-3 h-3 rounded-full bg-black shadow-sm" />
+                <div className="w-3 h-3 rounded-full bg-white dark:bg-black shadow-sm" />
               </div>
             </button>
 
@@ -874,16 +922,35 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               onClick={() => setBurnUploads(!burnUploads)}
               className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
                 burnUploads
-                  ? "bg-orange-500/15 border-orange-400 text-orange-400 shadow-lg shadow-orange-500/20"
-                  : "glass-clear border-white/10 text-gray-400 hover:text-white hover:border-white/20"
+                  ? "bg-orange-500/15 border-orange-500 dark:border-orange-400 text-orange-600 dark:text-orange-400 shadow-lg shadow-orange-500/20"
+                  : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
               }`}
             >
-              <Flame size={14} className={burnUploads ? "text-orange-400" : "text-gray-400"} />
+              <Flame size={14} className={burnUploads ? "text-orange-500 dark:text-orange-400" : "text-slate-500 dark:text-gray-400"} />
               <span>Burn After Read</span>
               <div className={`w-7 h-4 rounded-full transition-colors flex items-center p-0.5 ${
-                burnUploads ? "bg-orange-500 justify-end" : "bg-gray-600/40 justify-start"
+                burnUploads ? "bg-orange-500 justify-end" : "bg-gray-400/40 dark:bg-gray-600/40 justify-start"
               }`}>
                 <div className="w-3 h-3 rounded-full bg-white shadow-sm" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCompressImages(!compressImages)}
+              className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
+                compressImages
+                  ? "bg-slate-900/15 border-slate-900 text-slate-900 dark:bg-white/15 dark:border-white dark:text-white shadow-lg"
+                  : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
+              }`}
+              title="Automatically compress large photos before uploading"
+            >
+              <Sparkles size={14} className={compressImages ? "text-slate-900 dark:text-white" : "text-slate-500 dark:text-gray-400"} />
+              <span>Compress Images</span>
+              <div className={`w-7 h-4 rounded-full transition-colors flex items-center p-0.5 ${
+                compressImages ? "bg-slate-900 dark:bg-white justify-end" : "bg-gray-400/40 dark:bg-gray-600/40 justify-start"
+              }`}>
+                <div className="w-3 h-3 rounded-full bg-white dark:bg-black shadow-sm" />
               </div>
             </button>
           </div>
@@ -892,19 +959,19 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       {/* Concurrent Upload Progress */}
       {uploadingFiles.length > 0 && (
-        <div className="w-full glass-frosted border border-white/20 rounded-2xl p-4.5 flex flex-col gap-3 shadow-lg animate-in fade-in slide-in-from-top-2">
-          <div className="flex items-center gap-2.5 text-white">
+        <div className="w-full glass-frosted border border-slate-300 dark:border-white/20 rounded-2xl p-4.5 flex flex-col gap-3 shadow-lg animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-center gap-2.5 text-foreground">
             <Loader2 className="animate-spin" size={17} />
             <h4 className="font-bold text-xs uppercase tracking-wider">Uploading {uploadingFiles.length} file{uploadingFiles.length > 1 ? "s" : ""}...</h4>
           </div>
           {uploadingFiles.map((f) => (
             <div key={f.id} className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-xs font-medium text-foreground">
-                <span className="truncate flex-1 max-w-[80%] text-white">{f.name}</span>
-                <span className="font-mono text-white font-bold">{Math.round(f.progress)}%</span>
+                <span className="truncate flex-1 max-w-[80%] text-foreground">{f.name}</span>
+                <span className="font-mono text-foreground font-bold">{Math.round(f.progress)}%</span>
               </div>
-              <div className="w-full bg-white/10 rounded-full h-1.5 overflow-hidden">
-                <div className="bg-gradient-to-r from-white/40 to-white h-full rounded-full transition-all duration-200" style={{ width: `${f.progress}%` }} />
+              <div className="w-full bg-slate-300/60 dark:bg-white/10 rounded-full h-1.5 overflow-hidden">
+                <div className="bg-gradient-to-r from-slate-600 to-slate-900 dark:from-white/40 dark:to-white h-full rounded-full transition-all duration-200" style={{ width: `${f.progress}%` }} />
               </div>
             </div>
           ))}
@@ -912,25 +979,25 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       )}
 
       {/* Category Pills & View Switcher */}
-      {files.length > 0 && (
+      {(files.length > 0 || trashedFiles.length > 0) && (
         <div className="w-full flex flex-col gap-3.5">
-          {/* Search bar & Favorites / Select / Links */}
+          {/* Search bar & Favorites / Select / Links / Bin */}
           <div className="w-full flex flex-wrap sm:flex-nowrap gap-2.5">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={17} />
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 dark:text-gray-400" size={17} />
               <input 
                 value={search} 
                 onChange={(e) => setSearch(e.target.value)} 
                 placeholder="Search by file name or tags..." 
-                className="w-full pl-11 pr-4 py-2.5 rounded-2xl glass-frosted border border-white/15 focus:border-white/40 outline-none text-sm transition-all text-white placeholder:text-gray-500" 
+                className="w-full pl-11 pr-4 py-2.5 rounded-2xl glass-frosted border border-slate-300/80 dark:border-white/15 focus:border-slate-500 dark:focus:border-white/40 outline-none text-sm transition-all text-foreground placeholder:text-slate-500 dark:placeholder:text-gray-500" 
               />
             </div>
             <button 
               onClick={() => setShowFavoritesOnly(!showFavoritesOnly)} 
               className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition-all ${
                 showFavoritesOnly 
-                  ? "bg-yellow-500/15 border-yellow-400 text-yellow-400 shadow-sm" 
-                  : "glass-frosted border-white/15 text-gray-400 hover:text-white"
+                  ? "bg-yellow-500/15 border-yellow-500 dark:border-yellow-400 text-yellow-700 dark:text-yellow-400 shadow-sm" 
+                  : "glass-frosted border-slate-300/80 dark:border-white/15 text-slate-600 dark:text-gray-400 hover:text-foreground"
               }`}
             >
               <Star size={14} className={showFavoritesOnly ? "fill-current" : ""} /> Starred ({files.filter(f => f.isFavorite).length})
@@ -942,25 +1009,32 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               }}
               className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition-all ${
                 selectionMode
-                  ? "bg-white/20 border-white text-white shadow-sm"
-                  : "glass-frosted border-white/15 text-gray-400 hover:text-white"
+                  ? "bg-slate-900/15 border-slate-900 text-slate-900 dark:bg-white/20 dark:border-white dark:text-white shadow-sm"
+                  : "glass-frosted border-slate-300/80 dark:border-white/15 text-slate-600 dark:text-gray-400 hover:text-foreground"
               }`}
             >
               <CheckSquare size={14} /> {selectionMode ? "Done" : "Select"}
             </button>
             <button
               onClick={() => setShowLinksManager(true)}
-              className="px-3.5 py-2.5 rounded-2xl glass-frosted border border-white/15 text-gray-300 hover:text-white hover:border-white/35 flex items-center justify-center gap-2 text-xs font-semibold transition-all"
+              className="px-3.5 py-2.5 rounded-2xl glass-frosted border border-slate-300/80 dark:border-white/15 text-slate-700 dark:text-gray-300 hover:text-foreground hover:border-slate-400 dark:hover:border-white/35 flex items-center justify-center gap-2 text-xs font-semibold transition-all"
             >
               <Link2 size={14} /> Links ({sharedLinks.filter((l) => !l.revoked).length})
+            </button>
+            <button
+              onClick={() => setShowTrashBin(true)}
+              className="px-3.5 py-2.5 rounded-2xl glass-frosted border border-slate-300/80 dark:border-white/15 text-slate-700 dark:text-gray-300 hover:text-foreground hover:border-slate-400 dark:hover:border-white/35 flex items-center justify-center gap-2 text-xs font-semibold transition-all"
+              title="Recently Deleted (kept 24h in this pad)"
+            >
+              <Trash size={14} /> Bin ({trashedFiles.length})
             </button>
           </div>
 
           {/* Multi-Select Batch Action Bar */}
           {selectionMode && (
-            <div className="w-full glass-frosted border border-white/25 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2">
+            <div className="w-full glass-frosted border border-slate-300 dark:border-white/25 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2">
               <div className="flex items-center gap-3">
-                <span className="text-xs font-bold text-white">
+                <span className="text-xs font-bold text-foreground">
                   {selectedFileIds.length} selected
                 </span>
                 <button
@@ -971,7 +1045,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                       setSelectedFileIds(activeCategoryFiles.map((f) => f.fileId));
                     }
                   }}
-                  className="text-xs font-semibold text-gray-300 hover:text-white underline"
+                  className="text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-foreground underline"
                 >
                   {selectedFileIds.length === activeCategoryFiles.length ? "Deselect All" : "Select All"}
                 </button>
@@ -980,7 +1054,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 <button
                   disabled={selectedFileIds.length === 0 || zipDownloading}
                   onClick={() => handleDownloadZip(files.filter((f) => selectedFileIds.includes(f.fileId)))}
-                  className="px-3.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                  className="px-3.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 text-foreground text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
                 >
                   {zipDownloading ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />}
                   Download ZIP
@@ -988,14 +1062,14 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 <button
                   disabled={selectedFileIds.length === 0}
                   onClick={() => openShareModal(files.filter((f) => selectedFileIds.includes(f.fileId)))}
-                  className="px-3.5 py-1.5 rounded-xl bg-white text-black hover:bg-gray-200 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black hover:opacity-90 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 transition-all"
                 >
                   <Share2 size={13} /> Share Bundle
                 </button>
                 <button
                   disabled={selectedFileIds.length === 0}
                   onClick={handleBulkDelete}
-                  className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/25 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                  className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-500/25 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
                 >
                   <Trash size={13} /> Delete
                 </button>
@@ -1020,13 +1094,13 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                   onClick={() => setSelectedCategory(pill.id as any)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border flex items-center gap-1.5 ${
                     selectedCategory === pill.id
-                      ? "glass-frosted border-white/40 text-white shadow-sm"
-                      : "glass-clear border-white/10 text-gray-400 hover:text-white hover:border-white/20"
+                      ? "glass-frosted border-slate-900/40 dark:border-white/40 text-foreground shadow-sm"
+                      : "glass-clear border-slate-300/70 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground hover:border-slate-400 dark:hover:border-white/20"
                   }`}
                 >
                   <span>{pill.label}</span>
                   <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    selectedCategory === pill.id ? "bg-white/20 text-white" : "bg-white/5 text-gray-500"
+                    selectedCategory === pill.id ? "bg-slate-900/15 dark:bg-white/20 text-foreground" : "bg-slate-900/5 dark:bg-white/5 text-slate-500 dark:text-gray-500"
                   }`}>
                     {pill.count}
                   </span>
@@ -1035,11 +1109,11 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             </div>
 
             {/* View Mode Toggle */}
-            <div className="flex items-center gap-1 glass-clear p-1 rounded-xl border border-white/10 shrink-0 self-end sm:self-auto">
+            <div className="flex items-center gap-1 glass-clear p-1 rounded-xl border border-slate-300/70 dark:border-white/10 shrink-0 self-end sm:self-auto">
               <button
                 onClick={() => setViewMode("list")}
                 className={`p-1.5 rounded-lg transition-all ${
-                  viewMode === "list" ? "glass-frosted text-white shadow-sm" : "text-gray-400 hover:text-white"
+                  viewMode === "list" ? "glass-frosted text-foreground shadow-sm" : "text-slate-500 dark:text-gray-400 hover:text-foreground"
                 }`}
                 title="List View"
               >
@@ -1048,7 +1122,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               <button
                 onClick={() => setViewMode("grid")}
                 className={`p-1.5 rounded-lg transition-all ${
-                  viewMode === "grid" ? "glass-frosted text-white shadow-sm" : "text-gray-400 hover:text-white"
+                  viewMode === "grid" ? "glass-frosted text-foreground shadow-sm" : "text-slate-500 dark:text-gray-400 hover:text-foreground"
                 }`}
                 title="Grid Cards View"
               >
@@ -1063,16 +1137,16 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       <div className="w-full">
         {files.length > 0 && activeCategoryFiles.length > 0 && (
           viewMode === "list" ? (
-            <div className="w-full glass-frosted border border-white/12 rounded-2xl overflow-hidden shadow-xl">
+            <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/12 rounded-2xl overflow-hidden shadow-xl">
               {/* Table Column Header */}
-              <div className="hidden sm:grid grid-cols-12 gap-3 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-gray-400 glass-clear border-b border-white/10">
+              <div className="hidden sm:grid grid-cols-12 gap-3 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-gray-400 glass-clear border-b border-slate-200 dark:border-white/10">
                 <div className="col-span-5">File Name & Tags</div>
                 <div className="col-span-2">Type</div>
                 <div className="col-span-2">Size & Age</div>
                 <div className="col-span-3 text-right">Actions</div>
               </div>
               {/* Table Rows */}
-              <div className="divide-y divide-white/[0.06]">
+              <div className="divide-y divide-slate-200 dark:divide-white/[0.06]">
                 {activeCategoryFiles.map((f) => (
                   <FileListRow key={f.fileId} f={f} />
                 ))}
@@ -1088,20 +1162,20 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         )}
 
         {files.length > 0 && activeCategoryFiles.length === 0 && (
-          <div className="text-center py-12 glass-frosted border border-white/10 rounded-2xl flex flex-col items-center gap-2">
-            <Search size={32} className="opacity-40 text-gray-400" />
-            <p className="text-sm font-semibold text-gray-300">No files found matching this category or search.</p>
-            <button onClick={() => { setSelectedCategory("all"); setSearch(""); }} className="text-xs text-white underline hover:opacity-80">
+          <div className="text-center py-12 glass-frosted border border-slate-300/80 dark:border-white/10 rounded-2xl flex flex-col items-center gap-2">
+            <Search size={32} className="opacity-40 text-slate-500 dark:text-gray-400" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-gray-300">No files found matching this category or search.</p>
+            <button onClick={() => { setSelectedCategory("all"); setSearch(""); }} className="text-xs text-foreground underline hover:opacity-80">
               Clear filters
             </button>
           </div>
         )}
 
         {files.length === 0 && (
-          <div className="text-center py-16 text-gray-400 border border-dashed border-white/15 rounded-3xl flex flex-col items-center gap-3">
-            <UploadCloud size={40} className="opacity-30 text-white" />
-            <p className="font-medium text-sm text-gray-300">No files uploaded to this pad yet.</p>
-            <p className="text-xs text-gray-500">Supports fast direct upload for images, audio, video, PDF, code & more</p>
+          <div className="text-center py-16 text-slate-600 dark:text-gray-400 border border-dashed border-slate-300 dark:border-white/15 rounded-3xl flex flex-col items-center gap-3">
+            <UploadCloud size={40} className="opacity-40 text-slate-700 dark:text-white" />
+            <p className="font-medium text-sm text-slate-700 dark:text-gray-300">No files uploaded to this pad yet.</p>
+            <p className="text-xs text-slate-500 dark:text-gray-500">Supports fast direct upload for images, audio, video, PDF, code & more (up to 100MB)</p>
           </div>
         )}
       </div>
@@ -1620,6 +1694,84 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                           title="Remove from list"
                         >
                           <Trash size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Recently Deleted Bin (24h per pad) */}
+      {showTrashBin && (
+        <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted border border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Trash size={18} className="text-white" />
+                <div>
+                  <h3 className="text-base font-bold text-white">Recently Deleted</h3>
+                  <p className="text-[11px] text-gray-400">Files in this pad&apos;s bin are kept for 24 hours before permanent deletion.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {trashedFiles.length > 0 && (
+                  <button
+                    onClick={emptyTrashBin}
+                    className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-xs font-semibold"
+                  >
+                    Empty Bin
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowTrashBin(false)}
+                  className="p-1.5 rounded-full glass-clear hover:glass-frosted text-gray-400 hover:text-white transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {trashedFiles.length === 0 ? (
+                <div className="text-center py-12 text-gray-400 text-xs">
+                  Recently Deleted is empty for this pad.
+                </div>
+              ) : (
+                trashedFiles.map((f) => {
+                  const deletedTime = new Date(f.deletedAt!).getTime();
+                  const expiresInMs = Math.max(0, deletedTime + TRASH_RETENTION_MS - Date.now());
+                  const hoursLeft = Math.ceil(expiresInMs / (60 * 60 * 1000));
+                  return (
+                    <div
+                      key={f.fileId}
+                      className="p-3.5 rounded-2xl glass-clear border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-white truncate">{f.fileName}</p>
+                        <p className="text-[11px] font-mono text-gray-400 mt-0.5">
+                          {formatSize(f.fileSize)} • Auto-deletes in ~{hoursLeft}h
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => restoreFile(f)}
+                          className="px-3 py-1.5 rounded-xl bg-white text-black hover:bg-gray-200 text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <RotateCcw size={12} /> Restore
+                        </button>
+                        <button
+                          onClick={async () => {
+                            const ok = await confirm({ title: "Delete Forever", message: `Permanently delete "${f.fileName}"?` });
+                            if (ok) await permanentlyDeleteFile(f);
+                          }}
+                          className="p-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20"
+                          title="Delete Forever"
+                        >
+                          <Trash size={13} />
                         </button>
                       </div>
                     </div>

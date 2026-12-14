@@ -25,12 +25,11 @@ export async function POST(req: Request) {
 
       await updateDoc(sessionRef, {
         lastActivity: new Date().toISOString()
-      });
-      return NextResponse.json({ success: true });
-    } else {
-      return NextResponse.json({ error: "Session not found" }, { status: 404 });
+      }).catch(() => {});
     }
-  } catch (error) {
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return NextResponse.json({ success: true });
+  } catch {
+    // Signed JWT cookie is valid even if Firestore adminSessions is unreachable/restricted
+    return NextResponse.json({ success: true });
   }
 }

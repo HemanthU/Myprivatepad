@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/useToast";
 import { useAppStore } from "@/lib/store";
 import { encryptText, decryptText, hashRoomName } from "@/lib/clientCrypto";
 import { defineMonacoThemes } from "@/lib/monacoThemes";
+import { CHUNK_SIZE, FileMetadata, uint8ToBase64, withRetry, compressImageFile } from "@/lib/fileUtils";
 
 const getRandomColor = () => {
   const colors = ["#ffffff", "#e2e8f0", "#cbd5e1", "#94a3b8", "#64748b"];
@@ -469,6 +470,77 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
     applySplice(ytext, newVal);
   };
 
+  const uploadClipboardImage = async (rawFile: File) => {
+    try {
+      toast("Uploading pasted screenshot to Files...", "info");
+      const file = await compressImageFile(rawFile);
+      const ext = file.type.split("/")[1] || "png";
+      const fileName = rawFile.name && rawFile.name !== "image.png"
+        ? file.name
+        : `screenshot-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.${ext}`;
+      const fileId = Math.random().toString(36).substring(2, 15);
+
+      if (file.size <= CHUNK_SIZE) {
+        const buf = await file.arrayBuffer();
+        const b64 = uint8ToBase64(new Uint8Array(buf));
+        const metadata: FileMetadata = {
+          fileId,
+          padId: slug,
+          fileName,
+          fileType: file.type || "image/png",
+          fileSize: file.size,
+          uploadedAt: new Date().toISOString(),
+          storagePath: "firestore-inline",
+          downloadUrl: `data:${file.type || "image/png"};base64,${b64}`,
+          isEncrypted: false,
+          isBurnAfterRead: false,
+          totalViews: 0,
+          totalDownloads: 0,
+        };
+        await withRetry(() => setDoc(doc(db, "files", fileId), metadata));
+      } else {
+        const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+        const metadata: FileMetadata = {
+          fileId,
+          padId: slug,
+          fileName,
+          fileType: file.type || "image/png",
+          fileSize: file.size,
+          uploadedAt: new Date().toISOString(),
+          storagePath: "firestore-chunked",
+          downloadUrl: "",
+          isEncrypted: false,
+          isBurnAfterRead: false,
+          totalViews: 0,
+          totalDownloads: 0,
+          chunkCount: totalChunks,
+        };
+        for (let i = 0; i < totalChunks; i++) {
+          const chunkBlob = file.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, file.size));
+          const b64 = uint8ToBase64(new Uint8Array(await chunkBlob.arrayBuffer()));
+          await withRetry(() => setDoc(doc(db, "files", fileId, "chunks", i.toString()), { data: b64 }));
+        }
+        await withRetry(() => setDoc(doc(db, "files", fileId), metadata));
+      }
+
+      const marker = `[Image: ${fileName}]`;
+      if (isMobile && textareaRef.current) {
+        const start = textareaRef.current.selectionStart;
+        const end = textareaRef.current.selectionEnd;
+        const oldVal = textareaRef.current.value;
+        const newVal = oldVal.substring(0, start) + marker + oldVal.substring(end);
+        setMobileText(newVal);
+        applySplice(ydoc.getText("monaco"), newVal);
+      } else if (editorRef.current) {
+        const sel = editorRef.current.getSelection();
+        editorRef.current.executeEdits("paste-image", [{ range: sel, text: marker }]);
+      }
+      toast(`Uploaded "${fileName}" to Files!`, "success");
+    } catch {
+      toast("Failed to upload pasted image.", "error");
+    }
+  };
+
   useEffect(() => {
     let webrtcProvider: WebrtcProvider | null = null;
     let observer: (event: Y.YTextEvent, transaction: Y.Transaction) => void;
@@ -526,6 +598,24 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
                 setMobileText(content);
                 reportStats(content);
               } else {
+                const localBackup = !isBurned && !isDecoyMode ? localStorage.getItem(`padx_backup_${slug}`) : null;
+                if (localBackup) {
+                  ytext.insert(0, localBackup);
+                  setMobileText(localBackup);
+                  reportStats(localBackup);
+                  toast("Restored unsaved local backup", "info");
+                } else {
+                  reportStats("");
+                }
+              }
+            } else if (ytext.toString() === "") {
+              const localBackup = !isBurned && !isDecoyMode ? localStorage.getItem(`padx_backup_${slug}`) : null;
+              if (localBackup) {
+                ytext.insert(0, localBackup);
+                setMobileText(localBackup);
+                reportStats(localBackup);
+                toast("Restored unsaved local backup", "info");
+              } else {
                 reportStats("");
               }
             } else {
@@ -533,6 +623,13 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
             }
           } catch (err) {
             console.error("Failed to load pad content", err);
+            const localBackup = !isBurned && !isDecoyMode ? localStorage.getItem(`padx_backup_${slug}`) : null;
+            if (localBackup && ytext.toString() === "") {
+              ytext.insert(0, localBackup);
+              setMobileText(localBackup);
+              reportStats(localBackup);
+              toast("Offline mode: loaded local backup", "info");
+            }
           } finally {
             initRef.current = true;
             onStatusChange?.("Synced");
@@ -547,6 +644,12 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
 
         if (transaction.local && !isBurned) {
           if (!initRef.current) return;
+
+          if (!isDecoyMode) {
+            try {
+              localStorage.setItem(`padx_backup_${slug}`, currentText);
+            } catch {}
+          }
 
           onStatusChange?.("Saving...");
 
@@ -633,6 +736,26 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
     editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyD, () => {
       copyEntirePad();
     });
+
+    // Auto-upload pasted screenshots in Monaco
+    const domNode = editor.getDomNode();
+    if (domNode) {
+      domNode.addEventListener("paste", (e: ClipboardEvent) => {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.startsWith("image/")) {
+            const file = items[i].getAsFile();
+            if (file) {
+              e.preventDefault();
+              e.stopPropagation();
+              uploadClipboardImage(file);
+              break;
+            }
+          }
+        }
+      });
+    }
 
     if (provider) {
       const ytext = ydoc.getText("monaco");
@@ -902,7 +1025,11 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
               <button
                 onClick={() => (isMobile ? handleMobileReplace(true) : handleReplaceAll())}
                 disabled={matchesCount === 0}
-                className="px-2.5 py-1.5 rounded-xl bg-white text-black hover:bg-gray-200 text-xs font-bold shadow-sm disabled:opacity-30 transition-all"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-sm disabled:opacity-30 transition-all ${
+                  editorTheme === 'light'
+                    ? 'bg-slate-900 text-white hover:bg-slate-800'
+                    : 'bg-white text-black hover:bg-gray-200'
+                }`}
               >
                 All
               </button>
@@ -916,6 +1043,20 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
         <textarea
           ref={textareaRef}
           readOnly={isBurned}
+          onPaste={(e) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            for (let i = 0; i < items.length; i++) {
+              if (items[i].type.startsWith("image/")) {
+                const file = items[i].getAsFile();
+                if (file) {
+                  e.preventDefault();
+                  uploadClipboardImage(file);
+                  break;
+                }
+              }
+            }
+          }}
           className={`w-full h-full flex-1 resize-none outline-none p-4 transition-colors select-text ${
             editorTheme === 'light'
               ? 'bg-white text-slate-900 selection:bg-slate-300 selection:text-slate-950'
