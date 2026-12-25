@@ -60,7 +60,8 @@ export default function P2PBeamReceiverPage() {
 
     const startReceiver = async () => {
       try {
-        const beamRef = doc(db, "p2pBeams", id);
+        const beamDocId = `beam_${id.toUpperCase()}`;
+        const beamRef = doc(db, "files", beamDocId);
         const snap = await getDoc(beamRef);
 
         if (!snap.exists()) {
@@ -133,7 +134,7 @@ export default function P2PBeamReceiverPage() {
         pc.onicecandidate = (e) => {
           if (e.candidate) {
             addDoc(
-              collection(db, "p2pBeams", id, "receiverCandidates"),
+              collection(db, "files", beamDocId, "receiverCandidates"),
               e.candidate.toJSON()
             ).catch(() => {});
           }
@@ -150,7 +151,7 @@ export default function P2PBeamReceiverPage() {
         );
 
         unsubCandidates = onSnapshot(
-          collection(db, "p2pBeams", id, "senderCandidates"),
+          collection(db, "files", beamDocId, "senderCandidates"),
           (candSnap) => {
             candSnap.docChanges().forEach((change) => {
               if (change.type === "added") {

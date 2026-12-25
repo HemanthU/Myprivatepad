@@ -181,7 +181,7 @@ export default function NotePage() {
     const loadPad = async () => {
       // Check if this slug is a custom friendly alias
       try {
-        const aliasSnap = await getDoc(doc(db, "padAliases", slug));
+        const aliasSnap = await getDoc(doc(db, "padSettings", `alias_${slug.toLowerCase()}`));
         if (aliasSnap.exists() && aliasSnap.data()?.targetSlug) {
           router.replace(`/${aliasSnap.data().targetSlug}`);
           return;
@@ -717,8 +717,9 @@ export default function NotePage() {
                 if (!alias) return;
                 const clean = alias.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-");
                 if (!clean) return;
-                await setDoc(doc(db, "padAliases", clean), {
+                await setDoc(doc(db, "padSettings", `alias_${clean}`), {
                   targetSlug: slug,
+                  isAlias: true,
                   createdAt: new Date().toISOString(),
                 });
                 const url = `${window.location.origin}/${clean}`;
