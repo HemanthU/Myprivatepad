@@ -48,8 +48,11 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [p2pMode, setP2pMode] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [recordingScreen, setRecordingScreen] = useState(false);
+  const [showWebcam, setShowWebcam] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const webcamVideoRef = useRef<HTMLVideoElement>(null);
+  const webcamStreamRef = useRef<MediaStream | null>(null);
   const [previewFile, setPreviewFile] = useState<FileMetadata | null>(null);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
@@ -973,6 +976,56 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     }
   };
 
+  const closeWebcamModal = useCallback(() => {
+    if (webcamStreamRef.current) {
+      webcamStreamRef.current.getTracks().forEach((t) => t.stop());
+      webcamStreamRef.current = null;
+    }
+    setShowWebcam(false);
+  }, []);
+
+  const openCameraModal = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      cameraInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      webcamStreamRef.current = stream;
+      setShowWebcam(true);
+      setTimeout(() => {
+        if (webcamVideoRef.current) {
+          webcamVideoRef.current.srcObject = stream;
+        }
+      }, 60);
+    } catch {
+      cameraInputRef.current?.click();
+    }
+  };
+
+  const captureWebcamPhoto = () => {
+    const video = webcamVideoRef.current;
+    if (!video) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const file = new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
+        closeWebcamModal();
+        onDrop([file]);
+      },
+      "image/jpeg",
+      0.92
+    );
+  };
+
   const toggleScreenRecord = async () => {
     if (recordingScreen && mediaRecorderRef.current) {
       mediaRecorderRef.current.stop();
@@ -1379,7 +1432,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             />
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={openCameraModal}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-foreground"
             >
               <Camera size={13} /> Take Photo
@@ -1561,7 +1614,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 >
                   <span>{pill.label}</span>
                   <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    selectedCategory === pill.id ? "bg-slate-900/15 dark:bg-white/20 text-foreground" : "bg-slate-900/5 dark:bg-white/5 text-slate-500 dark:text-gray-500"
+                    selectedCategory === pill.id ? "bg-slate-900/15 dark:bg-white/20 text-foreground" : "bg-slate-900/5 dark:bg-white/10 text-slate-600 dark:text-gray-300"
                   }`}>
                     {pill.count}
                   </span>
@@ -2097,8 +2150,14 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 </div>
               </>
             ) : (
-              <div className="flex flex-col gap-3 pt-1">
-                <div className="p-3 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">
+              <div className="flex flex-col items-center gap-3 pt-1">
+                <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                  <QRCodeSVG value={generatedShareUrl} size={136} bgColor="#ffffff" fgColor="#0f172a" />
+                </div>
+                <p className="text-[11px] font-mono text-slate-500 dark:text-gray-400">
+                  Scan QR or copy link to open on any device
+                </p>
+                <div className="w-full p-3 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">
                   <span className="text-xs font-mono text-slate-900 dark:text-white truncate">{generatedShareUrl}</span>
                   <button
                     onClick={() => {
@@ -2110,7 +2169,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                     <Copy size={12} /> Copy
                   </button>
                 </div>
-                <div className="flex gap-2">
+                <div className="w-full flex gap-2">
                   {canNativeShare && (
                     <button
                       onClick={() =>
@@ -2412,6 +2471,46 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 {beamSession.status === "completed" && "Transfer complete!"}
                 {beamSession.status === "error" && "P2P connection error."}
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Camera Capture Modal */}
+      {showWebcam && (
+        <div className="fixed inset-0 z-[120] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-lg glass-frosted rounded-3xl p-5 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Camera size={18} className="text-foreground" />
+                <h3 className="text-base font-bold text-foreground">Take Photo</h3>
+              </div>
+              <button
+                onClick={closeWebcamModal}
+                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-foreground"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black border border-slate-300 dark:border-white/15">
+              <video ref={webcamVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  closeWebcamModal();
+                  cameraInputRef.current?.click();
+                }}
+                className="px-4 py-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 text-xs font-semibold text-foreground"
+              >
+                Choose File Instead
+              </button>
+              <button
+                onClick={captureWebcamPhoto}
+                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-2 hover:opacity-90"
+              >
+                <Camera size={14} /> Snap &amp; Upload
+              </button>
             </div>
           </div>
         </div>
