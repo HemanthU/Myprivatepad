@@ -31,8 +31,10 @@ export async function POST(req: Request) {
         req.url.startsWith("https://") ||
         req.headers.get("x-forwarded-proto") === "https";
 
-      const cookieStore = await cookies();
-      cookieStore.set("padx_admin_token", token, {
+      logAdminAction("Admin login", "system", {}, sessionId).catch(() => {});
+
+      const response = NextResponse.json({ success: true, sessionId });
+      response.cookies.set("padx_admin_token", token, {
         httpOnly: true,
         secure: isHttps,
         sameSite: "lax",
@@ -40,9 +42,7 @@ export async function POST(req: Request) {
         path: "/",
       });
 
-      logAdminAction("Admin login", "system", {}, sessionId).catch(() => {});
-
-      return NextResponse.json({ success: true, sessionId });
+      return response;
     }
 
     return NextResponse.json({ error: "Invalid password" }, { status: 401 });

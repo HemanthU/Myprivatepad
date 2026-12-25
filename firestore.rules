@@ -43,6 +43,16 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // One-time & smart file share links
+    match /oneTimeFileLinks/{linkId} {
+      allow read, write: if true;
+    }
+
+    // WebRTC P2P Direct File Beam signaling
+    match /p2pBeams/{document=**} {
+      allow read, write: if true;
+    }
+
     // Deny everything else by default
     match /{document=**} {
       allow read, write: if false;

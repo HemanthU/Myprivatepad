@@ -16,12 +16,14 @@ export default function GlobalShortcuts() {
             const res = await fetch("/api/admin/auth", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              cache: "no-store",
               body: JSON.stringify({ password: pwd })
             });
             
             if (res.ok) {
               sessionStorage.setItem("adminAuth", "true");
-              router.push("/admin");
+              window.location.href = "/admin";
             } else {
               alert("Incorrect password.");
             }

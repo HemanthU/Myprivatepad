@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
-import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc } from "firebase/firestore";
+import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
 import { useToast } from "@/hooks/useToast";
@@ -115,6 +116,18 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [sharedLinks, setSharedLinks] = useState<SharedFileLink[]>([]);
   const [showLinksManager, setShowLinksManager] = useState(false);
   const [canNativeShare, setCanNativeShare] = useState(false);
+
+  // WebRTC P2P Direct Beam state (unlimited file size)
+  const [beamSession, setBeamSession] = useState<{
+    id: string;
+    file: File;
+    url: string;
+    status: "waiting" | "streaming" | "completed" | "error";
+    progress: number;
+  } | null>(null);
+  const beamPcRef = useRef<RTCPeerConnection | null>(null);
+  const beamCleanupRef = useRef<(() => void) | null>(null);
+  const beamInputRef = useRef<HTMLInputElement>(null);
 
   // In-memory instant blob cache (0ms subsequent loads)
   const blobCache = useRef<Map<string, string>>(new Map());
@@ -745,6 +758,120 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     toast("Share link revoked.", "success");
   };
 
+  const stopP2PBeam = useCallback(() => {
+    if (beamCleanupRef.current) {
+      beamCleanupRef.current();
+      beamCleanupRef.current = null;
+    }
+    if (beamPcRef.current) {
+      beamPcRef.current.close();
+      beamPcRef.current = null;
+    }
+    if (beamSession?.id) {
+      deleteDoc(doc(db, "p2pBeams", beamSession.id)).catch(() => {});
+    }
+    setBeamSession(null);
+  }, [beamSession]);
+
+  const startP2PBeam = async (file: File) => {
+    if (beamCleanupRef.current) beamCleanupRef.current();
+    if (beamPcRef.current) beamPcRef.current.close();
+
+    const beamId = Math.random().toString(36).substring(2, 11);
+    const beamUrl = `${window.location.origin}/beam/${beamId}`;
+    setBeamSession({ id: beamId, file, url: beamUrl, status: "waiting", progress: 0 });
+
+    try {
+      const pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" },
+        ],
+      });
+      beamPcRef.current = pc;
+
+      const channel = pc.createDataChannel("file-beam");
+      channel.binaryType = "arraybuffer";
+      channel.bufferedAmountLowThreshold = 256 * 1024;
+
+      channel.onopen = async () => {
+        setBeamSession((prev) => (prev ? { ...prev, status: "streaming", progress: 0 } : null));
+        const BEAM_CHUNK = 64 * 1024;
+        let offset = 0;
+
+        while (offset < file.size) {
+          if (channel.readyState !== "open") break;
+          if (channel.bufferedAmount > 1024 * 1024) {
+            await new Promise<void>((resolve) => {
+              const onLow = () => {
+                channel.removeEventListener("bufferedamountlow", onLow);
+                resolve();
+              };
+              channel.addEventListener("bufferedamountlow", onLow);
+            });
+          }
+          const slice = file.slice(offset, Math.min(offset + BEAM_CHUNK, file.size));
+          const buf = await slice.arrayBuffer();
+          channel.send(buf);
+          offset += buf.byteLength;
+          const pct = Math.min(100, Math.round((offset / file.size) * 100));
+          setBeamSession((prev) => (prev ? { ...prev, progress: pct } : null));
+        }
+
+        if (channel.readyState === "open") {
+          channel.send("__EOF__");
+          setBeamSession((prev) => (prev ? { ...prev, status: "completed", progress: 100 } : null));
+          toast(`P2P Beam "${file.name}" complete!`, "success");
+        }
+      };
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          addDoc(collection(db, "p2pBeams", beamId, "senderCandidates"), e.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      const beamRef = doc(db, "p2pBeams", beamId);
+      await setDoc(beamRef, {
+        padId: slug,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || "application/octet-stream",
+        offer: { type: offer.type, sdp: offer.sdp },
+        createdAt: new Date().toISOString(),
+      });
+
+      let answerApplied = false;
+      const unsubRoom = onSnapshot(beamRef, (snap) => {
+        const d = snap.data();
+        if (d?.answer && !answerApplied) {
+          answerApplied = true;
+          pc.setRemoteDescription(new RTCSessionDescription(d.answer)).catch(() => {});
+        }
+      });
+
+      const unsubCand = onSnapshot(collection(db, "p2pBeams", beamId, "receiverCandidates"), (snap) => {
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+          }
+        });
+      });
+
+      beamCleanupRef.current = () => {
+        unsubRoom();
+        unsubCand();
+      };
+      navigator.clipboard.writeText(beamUrl).catch(() => {});
+      toast("P2P Beam link copied! Keep this tab open until transfer finishes.", "info");
+    } catch {
+      setBeamSession((prev) => (prev ? { ...prev, status: "error" } : null));
+    }
+  };
+
   const handleDeleteLink = async (linkId: string) => {
     await deleteDoc(doc(db, "oneTimeFileLinks", linkId));
     toast("Share link removed.", "success");
@@ -1081,6 +1208,26 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               }`}>
                 <div className="w-3 h-3 rounded-full bg-white dark:bg-black shadow-sm" />
               </div>
+            </button>
+
+            <input
+              ref={beamInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) startP2PBeam(f);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => beamInputRef.current?.click()}
+              className="flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border glass-clear border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-white hover:border-slate-500 dark:hover:border-white/40"
+              title="Stream any file size (500MB, 2GB+) directly peer-to-peer via WebRTC"
+            >
+              <Radio size={14} />
+              <span>P2P Beam (No Limit)</span>
             </button>
           </div>
         </div>
@@ -1984,6 +2131,67 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                   );
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* P2P Direct File Beam Modal (Unlimited File Size) */}
+      {beamSession && (
+        <div className="fixed inset-0 z-[115] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-md glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 animate-in zoom-in-95 duration-150">
+            <div className="w-full flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                <Radio size={12} className={beamSession.status === "streaming" ? "animate-pulse" : ""} /> P2P Direct Beam
+              </span>
+              <button
+                onClick={stopP2PBeam}
+                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white"
+                title="Close & Cancel Beam"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white break-all">
+                {beamSession.file.name}
+              </h3>
+              <p className="text-xs font-mono text-slate-600 dark:text-gray-400 mt-0.5">
+                {formatSize(beamSession.file.size)} • Zero Server Storage
+              </p>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm">
+              <QRCodeSVG value={beamSession.url} size={136} />
+            </div>
+
+            <div className="w-full p-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">
+              <span className="text-xs font-mono text-slate-900 dark:text-white truncate">{beamSession.url}</span>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(beamSession.url);
+                  toast("Beam link copied!", "success");
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 flex items-center gap-1"
+              >
+                <Copy size={12} /> Copy
+              </button>
+            </div>
+
+            <div className="w-full space-y-1.5">
+              <div className="w-full bg-slate-300/60 dark:bg-white/10 rounded-full h-2 overflow-hidden">
+                <div
+                  className="bg-slate-900 dark:bg-white h-full transition-all duration-150 rounded-full"
+                  style={{ width: `${Math.max(4, beamSession.progress)}%` }}
+                />
+              </div>
+              <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400">
+                {beamSession.status === "waiting" && "Waiting for receiver to open link or scan QR..."}
+                {beamSession.status === "streaming" && `Streaming direct: ${beamSession.progress}%`}
+                {beamSession.status === "completed" && "Transfer complete!"}
+                {beamSession.status === "error" && "P2P connection error."}
+              </p>
             </div>
           </div>
         </div>

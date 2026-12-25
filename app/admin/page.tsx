@@ -86,6 +86,10 @@ export default function AdminPage() {
   const [search, setSearch] = useState("");
   const [showTrash, setShowTrash] = useState(false);
   const [auth, setAuth] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [adminPwdInput, setAdminPwdInput] = useState("");
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [adminLoggingIn, setAdminLoggingIn] = useState(false);
   const [historyPad, setHistoryPad] = useState<string | null>(null);
   const [adminTab, setAdminTab] = useState<"landing" | "dashboard" | "pads">("landing");
   const [selectedAdminPad, setSelectedAdminPad] = useState<PadData | null>(null);
@@ -101,15 +105,18 @@ export default function AdminPage() {
     // Verify admin JWT cookie server-side — sessionStorage is not a security boundary
     const verify = async () => {
       try {
-        const res = await fetch('/api/admin/heartbeat', { method: 'POST' });
-        if (!res.ok) {
-          router.push('/');
-          return;
+        const res = await fetch('/api/admin/heartbeat', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          setAuth(true);
         }
-        setAuth(true);
       } catch {
-        router.push('/');
-        return;
+        // Show inline Admin Sign-In form
+      } finally {
+        setAuthChecked(true);
       }
     };
     verify();
@@ -497,8 +504,80 @@ export default function AdminPage() {
 
   const dbStatus = (pads.length > 0 || allFiles.length > 0) ? "Operational" : "Checking...";
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center font-sans">
+        <p className="text-sm font-mono text-slate-400 animate-pulse">Verifying admin session...</p>
+      </div>
+    );
+  }
+
   if (!auth) {
-    return null; // Return empty until auth check passes or redirects
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center font-sans p-6">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!adminPwdInput.trim()) return;
+            setAdminLoggingIn(true);
+            setAdminLoginError(null);
+            try {
+              const res = await fetch("/api/admin/auth", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                cache: "no-store",
+                body: JSON.stringify({ password: adminPwdInput }),
+              });
+              if (res.ok) {
+                sessionStorage.setItem("adminAuth", "true");
+                setAuth(true);
+              } else {
+                setAdminLoginError("Incorrect admin password.");
+              }
+            } catch {
+              setAdminLoginError("Authentication request failed.");
+            } finally {
+              setAdminLoggingIn(false);
+            }
+          }}
+          className="w-full max-w-sm glass-frosted border border-white/15 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-4"
+        >
+          <div className="w-14 h-14 rounded-2xl glass-clear border border-white/15 flex items-center justify-center">
+            <Shield size={26} className="text-white" />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold text-white">Admin Command Center</h1>
+            <p className="text-xs text-slate-400 mt-1">Enter your admin password to continue.</p>
+          </div>
+          <input
+            type="password"
+            value={adminPwdInput}
+            onChange={(e) => setAdminPwdInput(e.target.value)}
+            placeholder="Admin password"
+            autoFocus
+            className="w-full px-4 py-2.5 rounded-xl glass-clear border border-white/15 focus:border-white/40 outline-none text-sm text-white text-center"
+          />
+          {adminLoginError && <p className="text-xs text-red-400 font-medium">{adminLoginError}</p>}
+          <div className="flex gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="flex-1 py-2.5 rounded-xl glass-clear border border-white/15 text-xs font-semibold text-slate-300 hover:text-white"
+            >
+              Back
+            </button>
+            <button
+              type="submit"
+              disabled={adminLoggingIn || !adminPwdInput.trim()}
+              className="flex-1 py-2.5 rounded-xl bg-white text-black font-bold text-xs hover:bg-gray-200 disabled:opacity-50"
+            >
+              {adminLoggingIn ? "Signing in..." : "Unlock"}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
   }
 
   return (
