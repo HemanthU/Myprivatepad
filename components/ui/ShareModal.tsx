@@ -151,34 +151,75 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
               <p className="text-[9px] text-slate-400 mt-0.5">ENCRYPTED VIA WEBRTC</p>
             </div>
 
-            {/* Code-39 Barcode Encoding *HEMU* */}
-            <div className="flex flex-col items-center mt-2.5">
-              <div className="flex items-stretch justify-center h-7 opacity-80" aria-label="Barcode HEMU">
-                {[
-                  // * H E M U * (Code-39: 1=wide, 0=narrow; even idx = bar, odd idx = space)
-                  "010010100",
-                  "100011000",
-                  "100010100",
-                  "101000010",
-                  "110000001",
-                  "010010100",
-                ].map((pattern, cIdx) => (
-                  <div key={cIdx} className="flex items-stretch mr-[1.5px] last:mr-0">
-                    {pattern.split("").map((bit, bIdx) => {
-                      const isBar = bIdx % 2 === 0;
-                      const width = bit === "1" ? 3 : 1;
-                      return (
-                        <div
-                          key={bIdx}
-                          className={isBar ? "bg-slate-900 h-full" : "bg-transparent h-full"}
-                          style={{ width: `${width}px` }}
-                        />
-                      );
-                    })}
-                  </div>
+            {/* Vertical Barcode-Line Art Spelling H E M U */}
+            <div className="flex flex-col items-center mt-2.5 w-full">
+              <svg
+                viewBox="0 0 212 34"
+                className="w-52 h-8 opacity-85"
+                role="img"
+                aria-label="HEMU barcode art"
+              >
+                {/* Left Barcode Guard Lines */}
+                <rect x="2" y="2" width="1.5" height="30" fill="#0f172a" />
+                <rect x="5" y="2" width="1" height="30" fill="#0f172a" />
+                <rect x="8" y="2" width="2.5" height="30" fill="#0f172a" />
+                <rect x="13" y="2" width="1" height="30" fill="#0f172a" />
+
+                {/* Letter H (x: 20..52) */}
+                <rect x="20" y="2" width="3" height="30" fill="#0f172a" />
+                <rect x="25" y="2" width="2" height="30" fill="#0f172a" />
+                <rect x="29" y="14" width="2.5" height="6" fill="#0f172a" />
+                <rect x="33.5" y="14" width="2.5" height="6" fill="#0f172a" />
+                <rect x="38" y="14" width="2.5" height="6" fill="#0f172a" />
+                <rect x="42.5" y="2" width="2" height="30" fill="#0f172a" />
+                <rect x="46.5" y="2" width="3" height="30" fill="#0f172a" />
+
+                {/* Spacer Bar */}
+                <rect x="55" y="2" width="1" height="30" fill="#0f172a" opacity="0.25" />
+
+                {/* Letter E (x: 62..94) */}
+                <rect x="62" y="2" width="3" height="30" fill="#0f172a" />
+                <rect x="67" y="2" width="2" height="30" fill="#0f172a" />
+                {[71, 75.5, 80, 84.5, 89].map((xPos) => (
+                  <g key={`e-${xPos}`}>
+                    <rect x={xPos} y="2" width="2.5" height="6" fill="#0f172a" />
+                    <rect x={xPos} y="14" width="2.5" height="6" fill="#0f172a" />
+                    <rect x={xPos} y="26" width="2.5" height="6" fill="#0f172a" />
+                  </g>
                 ))}
-              </div>
-              <p className="text-[9px] font-bold tracking-[0.45em] text-slate-600 mt-1 pl-[0.45em]">HEMU</p>
+
+                {/* Spacer Bar */}
+                <rect x="97" y="2" width="1" height="30" fill="#0f172a" opacity="0.25" />
+
+                {/* Letter M (x: 104..140) */}
+                <rect x="104" y="2" width="3" height="30" fill="#0f172a" />
+                <rect x="109" y="2" width="2" height="30" fill="#0f172a" />
+                <rect x="113" y="6" width="2.5" height="10" fill="#0f172a" />
+                <rect x="117.5" y="11" width="2.5" height="12" fill="#0f172a" />
+                <rect x="122" y="15" width="2.5" height="12" fill="#0f172a" />
+                <rect x="126.5" y="11" width="2.5" height="12" fill="#0f172a" />
+                <rect x="131" y="6" width="2.5" height="10" fill="#0f172a" />
+                <rect x="135.5" y="2" width="2" height="30" fill="#0f172a" />
+                <rect x="139.5" y="2" width="3" height="30" fill="#0f172a" />
+
+                {/* Spacer Bar */}
+                <rect x="148" y="2" width="1" height="30" fill="#0f172a" opacity="0.25" />
+
+                {/* Letter U (x: 155..187) */}
+                <rect x="155" y="2" width="3" height="30" fill="#0f172a" />
+                <rect x="160" y="2" width="2" height="30" fill="#0f172a" />
+                {[164, 168.5, 173, 177.5].map((xPos) => (
+                  <rect key={`u-${xPos}`} x={xPos} y="25" width="2.5" height="7" fill="#0f172a" />
+                ))}
+                <rect x="182" y="2" width="2" height="30" fill="#0f172a" />
+                <rect x="186" y="2" width="3" height="30" fill="#0f172a" />
+
+                {/* Right Barcode Guard Lines */}
+                <rect x="195" y="2" width="1" height="30" fill="#0f172a" />
+                <rect x="198" y="2" width="2.5" height="30" fill="#0f172a" />
+                <rect x="203" y="2" width="1" height="30" fill="#0f172a" />
+                <rect x="206" y="2" width="1.5" height="30" fill="#0f172a" />
+              </svg>
             </div>
           </div>
         </div>
