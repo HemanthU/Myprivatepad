@@ -296,9 +296,9 @@ export default function DropHubPage() {
         ) : (
           <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col items-center text-center gap-5">
             {/* PadX Logo + DROP */}
-            <div className="flex flex-col items-center gap-1.5">
+            <div className="flex flex-col items-center gap-2">
               <PadXLogo size="lg" />
-              <h1 className="text-xs font-black uppercase tracking-[0.32em] text-slate-600 dark:text-white/75">
+              <h1 className="text-sm sm:text-base font-black uppercase tracking-[0.38em] text-slate-700 dark:text-white/85">
                 DROP
               </h1>
             </div>

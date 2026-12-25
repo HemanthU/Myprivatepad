@@ -54,7 +54,7 @@ export default function Home() {
 
             <button
               onClick={() => router.push("/drop")}
-              className="w-full p-3.5 rounded-2xl glass-frosted bg-white/70 hover:bg-white/90 dark:bg-white/[0.12] dark:hover:bg-white/[0.2] border border-slate-300/80 dark:border-white/25 text-slate-900 dark:text-white font-semibold text-base flex items-center justify-center active:scale-[0.98] shadow-md transition-all backdrop-blur-xl"
+              className="w-full p-3.5 rounded-2xl bg-white/80 hover:bg-white/95 dark:bg-white/20 dark:hover:bg-white/28 border border-slate-300/90 dark:border-white/35 text-slate-900 dark:text-white font-semibold text-base flex items-center justify-center active:scale-[0.98] shadow-[0_8px_30px_rgba(255,255,255,0.08)] transition-all backdrop-blur-xl"
             >
               PadX Drop
             </button>

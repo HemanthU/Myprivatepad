@@ -11,10 +11,10 @@ interface PadXLogoProps {
 export default function PadXLogo({ size = "md", className = "" }: PadXLogoProps) {
   const textSize =
     size === "sm"
-      ? "text-xl"
+      ? "text-2xl"
       : size === "lg"
-        ? "text-3xl sm:text-4xl"
-        : "text-2xl";
+        ? "text-4xl sm:text-5xl"
+        : "text-3xl";
 
   return (
     <span
