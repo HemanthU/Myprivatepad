@@ -1072,27 +1072,27 @@ export default function NotePage() {
               {/* Right Controls: Live Typing Presence (3 cycling dots) above Word & Character Stats Pill + Zen Mode Toggle */}
               <div className="flex items-center gap-2">
                 <div className="flex flex-col items-end gap-1">
-                  <div
-                    className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border select-none transition-all ${
-                      editorTheme === 'light'
-                        ? 'bg-slate-100/80 text-slate-600 border-slate-300/80'
-                        : 'glass-clear text-gray-300 border-white/15'
-                    }`}
-                    title={isTypingActive ? "Typing live..." : `${Math.max(1, activeUsers.length)} active`}
-                  >
-                    <span>
-                      {isTypingActive || connectionStatus === "Saving..."
-                        ? "Typing"
-                        : activeUsers.length > 1
-                          ? `${activeUsers.length} live`
-                          : "Live"}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-                      <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-1" />
-                      <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-2" />
-                      <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-3" />
-                    </span>
-                  </div>
+                  {(isTypingActive || connectionStatus === "Saving..." || activeUsers.length > 1) && (
+                    <div
+                      className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border select-none transition-all ${
+                        editorTheme === 'light'
+                          ? 'bg-slate-100/80 text-slate-600 border-slate-300/80'
+                          : 'glass-clear text-gray-300 border-white/15'
+                      }`}
+                      title={isTypingActive ? "Typing live..." : `${activeUsers.length} active`}
+                    >
+                      <span>
+                        {isTypingActive || connectionStatus === "Saving..."
+                          ? "Typing"
+                          : `${activeUsers.length} live`}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                        <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-1" />
+                        <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-2" />
+                        <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-3" />
+                      </span>
+                    </div>
+                  )}
 
                   <div
                     className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-sm font-medium border shadow-sm backdrop-blur-md select-none transition-all ${
