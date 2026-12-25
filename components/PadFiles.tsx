@@ -153,6 +153,8 @@ export default function PadFiles({
     progress: number;
   } | null>(null);
   const [showReceiveBeam, setShowReceiveBeam] = useState(false);
+  const [beamPin, setBeamPin] = useState("");
+  const bypassP2PRef = useRef(false);
   const beamPcRef = useRef<RTCPeerConnection | null>(null);
   const beamCleanupRef = useRef<(() => void) | null>(null);
   const beamInputRef = useRef<HTMLInputElement>(null);
@@ -287,7 +289,7 @@ export default function PadFiles({
 
   const onDrop = useCallback(
     (acceptedFiles: File[]) => {
-      if (p2pMode && acceptedFiles.length > 0) {
+      if (p2pMode && !bypassP2PRef.current && acceptedFiles.length > 0) {
         if (acceptedFiles.length === 1) {
           startP2PBeam(acceptedFiles[0]);
         } else {
@@ -984,6 +986,7 @@ export default function PadFiles({
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
+      const pinHash = beamPin.trim() ? await hashPasscode(beamPin.trim()) : null;
       const beamRef = doc(db, "files", beamDocId);
       await setDoc(beamRef, {
         padId: "__beam__",
@@ -992,6 +995,7 @@ export default function PadFiles({
         fileSize: file.size,
         fileType: file.type || "application/octet-stream",
         offer: { type: offer.type, sdp: offer.sdp },
+        pinHash,
         createdAt: new Date().toISOString(),
       });
 
@@ -1553,6 +1557,22 @@ export default function PadFiles({
                 <div className="w-3 h-3 rounded-full bg-white shadow-sm" />
               </div>
             </button>
+
+            {p2pMode && (
+              <div className="relative flex items-center">
+                <Lock size={12} className="absolute left-2.5 text-emerald-600 dark:text-emerald-400 pointer-events-none" />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={beamPin}
+                  onChange={(e) => setBeamPin(e.target.value)}
+                  placeholder="Beam PIN"
+                  className="w-24 pl-7 pr-2.5 py-2 rounded-2xl glass-clear border border-emerald-500/40 text-xs font-mono text-foreground placeholder:text-slate-400 outline-none"
+                  title="Optional PIN lock for P2P Beam"
+                />
+              </div>
+            )}
 
             <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-2xl glass-clear border border-slate-300/80 dark:border-white/10 text-xs font-semibold">
               <Clock size={13} className={fileExpiry !== "never" ? "text-amber-500" : "text-slate-500 dark:text-gray-400"} />
@@ -2598,6 +2618,8 @@ export default function PadFiles({
               title="*** PADX BEAM ***"
               subtitle={beamSession.file.name}
               meta={`${formatSize(beamSession.file.size)} • CODE: ${beamSession.id}`}
+              statusLabel={beamPin.trim() ? "SECURITY:" : undefined}
+              statusValue={beamPin.trim() ? "PIN LOCKED" : undefined}
               qrValue={beamSession.url}
               qrSize={220}
               scanInstruction="POINT CAMERA TO RECEIVE"
@@ -2617,7 +2639,19 @@ export default function PadFiles({
         </div>
       )}
 
-      <P2PReceiveModal isOpen={showReceiveBeam} onClose={() => setShowReceiveBeam(false)} />
+      <P2PReceiveModal
+        isOpen={showReceiveBeam}
+        onClose={() => setShowReceiveBeam(false)}
+        onSaveToPad={(file) => {
+          setShowReceiveBeam(false);
+          bypassP2PRef.current = true;
+          onDrop([file]);
+          setTimeout(() => {
+            bypassP2PRef.current = false;
+          }, 50);
+          toast(`Saving "${file.name}" to #${slug}...`, "info");
+        }}
+      />
 
       {/* Live Camera Capture Modal */}
       {showWebcam && (

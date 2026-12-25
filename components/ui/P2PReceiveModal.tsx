@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { formatSize, formatEta, triggerBrowserDownload } from "@/lib/fileUtils";
+import { formatSize, formatEta, hashPasscode, triggerBrowserDownload } from "@/lib/fileUtils";
 import {
   Radio,
   Download,
@@ -14,6 +14,8 @@ import {
   X,
   ArrowRight,
   ArrowLeft,
+  Lock,
+  UploadCloud,
 } from "lucide-react";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -26,19 +28,25 @@ const ICE_SERVERS: RTCConfiguration = {
 interface P2PReceiveModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onSaveToPad?: (file: File) => void;
 }
 
-export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProps) {
+export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PReceiveModalProps) {
   const [codeInput, setCodeInput] = useState("");
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [meta, setMeta] = useState<{ fileName: string; fileSize: number; fileType: string } | null>(null);
-  const [status, setStatus] = useState<"idle" | "connecting" | "receiving" | "completed" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "pin" | "connecting" | "receiving" | "completed" | "error">("idle");
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receivedBytes, setReceivedBytes] = useState(0);
   const [speedMBps, setSpeedMBps] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [savedToPad, setSavedToPad] = useState(false);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
+  const receivedBlobRef = useRef<Blob | null>(null);
+  const pendingBeamDataRef = useRef<{ beamDocId: string; data: any } | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
 
@@ -48,6 +56,8 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
     pcRef.current?.close();
     pcRef.current = null;
     chunksRef.current = [];
+    receivedBlobRef.current = null;
+    pendingBeamDataRef.current = null;
     if (downloadUrl && downloadUrl.startsWith("blob:")) {
       window.URL.revokeObjectURL(downloadUrl);
     }
@@ -56,6 +66,9 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
     setReceivedBytes(0);
     setSpeedMBps(0);
     setErrorMsg(null);
+    setPinInput("");
+    setPinError(null);
+    setSavedToPad(false);
     setStatus("idle");
     setActiveCode(null);
   };
@@ -72,40 +85,10 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  const startReceive = async (code: string) => {
-    const cleaned = code.trim().toUpperCase();
-    if (!cleaned) return;
-    setActiveCode(cleaned);
+  const connectPeer = async (beamDocId: string, data: any) => {
     setStatus("connecting");
-    setErrorMsg(null);
-    setReceivedBytes(0);
-    setSpeedMBps(0);
-    chunksRef.current = [];
-
     try {
-      const beamDocId = `beam_${cleaned}`;
       const beamRef = doc(db, "files", beamDocId);
-      const snap = await getDoc(beamRef);
-
-      if (!snap.exists()) {
-        setStatus("error");
-        setErrorMsg("Beam code not found or sender closed their tab.");
-        return;
-      }
-
-      const data = snap.data();
-      if (!data.offer) {
-        setStatus("error");
-        setErrorMsg("Sender is still initializing. Try again in a second.");
-        return;
-      }
-
-      setMeta({
-        fileName: data.fileName,
-        fileSize: data.fileSize,
-        fileType: data.fileType || "application/octet-stream",
-      });
-
       const pc = new RTCPeerConnection(ICE_SERVERS);
       pcRef.current = pc;
 
@@ -131,6 +114,7 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
               const blob = new Blob(chunksRef.current, {
                 type: data.fileType || "application/octet-stream",
               });
+              receivedBlobRef.current = blob;
               const url = window.URL.createObjectURL(blob);
               setDownloadUrl(url);
               setStatus("completed");
@@ -191,6 +175,78 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
       setStatus("error");
       setErrorMsg("P2P connection failed: " + (err?.message || "Unknown error"));
     }
+  };
+
+  const startReceive = async (code: string) => {
+    const cleaned = code.trim().toUpperCase();
+    if (!cleaned) return;
+    setActiveCode(cleaned);
+    setStatus("connecting");
+    setErrorMsg(null);
+    setPinError(null);
+    setReceivedBytes(0);
+    setSpeedMBps(0);
+    setSavedToPad(false);
+    chunksRef.current = [];
+    receivedBlobRef.current = null;
+
+    try {
+      const beamDocId = `beam_${cleaned}`;
+      const beamRef = doc(db, "files", beamDocId);
+      const snap = await getDoc(beamRef);
+
+      if (!snap.exists()) {
+        setStatus("error");
+        setErrorMsg("Beam code not found or sender closed their tab.");
+        return;
+      }
+
+      const data = snap.data();
+      if (!data.offer) {
+        setStatus("error");
+        setErrorMsg("Sender is still initializing. Try again in a second.");
+        return;
+      }
+
+      setMeta({
+        fileName: data.fileName,
+        fileSize: data.fileSize,
+        fileType: data.fileType || "application/octet-stream",
+      });
+
+      if (data.pinHash) {
+        pendingBeamDataRef.current = { beamDocId, data };
+        setStatus("pin");
+        return;
+      }
+
+      await connectPeer(beamDocId, data);
+    } catch (err: any) {
+      setStatus("error");
+      setErrorMsg("P2P connection failed: " + (err?.message || "Unknown error"));
+    }
+  };
+
+  const handleVerifyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pending = pendingBeamDataRef.current;
+    if (!pending || !pinInput.trim()) return;
+    const hashed = await hashPasscode(pinInput.trim());
+    if (hashed !== pending.data.pinHash) {
+      setPinError("Incorrect PIN. Try again.");
+      return;
+    }
+    setPinError(null);
+    await connectPeer(pending.beamDocId, pending.data);
+  };
+
+  const handleSaveToPadClick = () => {
+    if (!onSaveToPad || !receivedBlobRef.current || !meta) return;
+    const file = new File([receivedBlobRef.current], meta.fileName, {
+      type: meta.fileType || "application/octet-stream",
+    });
+    setSavedToPad(true);
+    onSaveToPad(file);
   };
 
   if (!isOpen) return null;
@@ -254,6 +310,36 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
               <ArrowRight size={14} />
             </button>
           </form>
+        ) : status === "pin" ? (
+          <form onSubmit={handleVerifyPin} className="w-full flex flex-col items-center gap-4 py-1">
+            <div className="w-14 h-14 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 flex items-center justify-center">
+              <Lock size={24} className="text-slate-900 dark:text-white" />
+            </div>
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Beam PIN Required</h3>
+              <p className="text-xs text-slate-600 dark:text-gray-400 mt-0.5 truncate max-w-xs">
+                {meta?.fileName} ({meta ? formatSize(meta.fileSize) : ""})
+              </p>
+            </div>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={8}
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="Enter PIN"
+              autoFocus
+              className="w-full px-4 py-3 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-center font-mono text-xl font-bold tracking-[0.3em] text-slate-900 dark:text-white"
+            />
+            {pinError && <p className="text-xs text-red-500 font-semibold">{pinError}</p>}
+            <button
+              type="submit"
+              disabled={!pinInput.trim()}
+              className="w-full py-3 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs disabled:opacity-40"
+            >
+              Unlock &amp; Stream
+            </button>
+          </form>
         ) : status === "error" ? (
           <div className="w-full flex flex-col items-center gap-4 py-2">
             <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
@@ -315,20 +401,29 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
                 {status === "completed" && "100% Complete — Download started!"}
               </p>
             </div>
-            <div className="w-full flex gap-2">
+            <div className="w-full flex flex-wrap gap-2">
               {status === "completed" && downloadUrl && meta && (
                 <button
                   onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
-                  className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
                 >
-                  <Download size={14} /> Download Again
+                  <Download size={14} /> Download
+                </button>
+              )}
+              {status === "completed" && onSaveToPad && meta && (
+                <button
+                  onClick={handleSaveToPadClick}
+                  disabled={savedToPad}
+                  className="flex-1 py-2.5 px-3 rounded-xl glass-clear hover:glass-frosted border border-emerald-500/40 text-emerald-700 dark:text-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <UploadCloud size={14} /> {savedToPad ? "Saving..." : "Save to Pad"}
                 </button>
               )}
               <button
                 onClick={onClose}
-                className="flex-1 py-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 font-bold text-xs text-slate-900 dark:text-white"
+                className="flex-1 py-2.5 px-3 rounded-xl glass-clear border border-slate-300 dark:border-white/15 font-bold text-xs text-slate-900 dark:text-white"
               >
-                Return to Files
+                Return
               </button>
             </div>
           </div>

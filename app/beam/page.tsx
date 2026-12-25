@@ -6,7 +6,7 @@ import { doc, setDoc, onSnapshot, collection, addDoc, deleteDoc } from "firebase
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
-import { formatSize } from "@/lib/fileUtils";
+import { formatSize, hashPasscode } from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
 import JSZip from "jszip";
 import {
@@ -19,6 +19,7 @@ import {
   UploadCloud,
   Copy,
   X,
+  Lock,
 } from "lucide-react";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -33,6 +34,7 @@ export default function BeamHubPage() {
   const { toast } = useToast();
   const [mode, setMode] = useState<"receive" | "send">("receive");
   const [code, setCode] = useState("");
+  const [beamPin, setBeamPin] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Sender WebRTC P2P Beam state
@@ -148,6 +150,7 @@ export default function BeamHubPage() {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
+      const pinHash = beamPin.trim() ? await hashPasscode(beamPin.trim()) : null;
       const beamRef = doc(db, "files", beamDocId);
       await setDoc(beamRef, {
         padId: "__beam__",
@@ -155,6 +158,7 @@ export default function BeamHubPage() {
         fileSize: fileToSend.size,
         fileType: fileToSend.type || "application/octet-stream",
         offer: { type: offer.type, sdp: offer.sdp },
+        pinHash,
         createdAt: new Date().toISOString(),
       });
 
@@ -271,6 +275,8 @@ export default function BeamHubPage() {
               title="*** PADX BEAM ***"
               subtitle={beamSession.file.name}
               meta={`${formatSize(beamSession.file.size)} • CODE: ${beamSession.id}`}
+              statusLabel={beamPin.trim() ? "SECURITY:" : undefined}
+              statusValue={beamPin.trim() ? "PIN LOCKED" : undefined}
               qrValue={beamSession.url}
               qrSize={220}
               scanInstruction="POINT CAMERA TO RECEIVE"
@@ -406,6 +412,19 @@ export default function BeamHubPage() {
                     Single file or multi-file batch • Unlimited size
                   </span>
                 </button>
+
+                <div className="relative w-full">
+                  <Lock size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={beamPin}
+                    onChange={(e) => setBeamPin(e.target.value)}
+                    placeholder="Optional 4-digit PIN lock"
+                    className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
+                  />
+                </div>
               </div>
             )}
 

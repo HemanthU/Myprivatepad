@@ -13,15 +13,15 @@ import {
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
-import { formatSize, formatEta, triggerBrowserDownload } from "@/lib/fileUtils";
+import { formatSize, formatEta, hashPasscode, triggerBrowserDownload } from "@/lib/fileUtils";
 import {
   Radio,
   Download,
   Loader2,
   CheckCircle2,
   AlertTriangle,
-  ShieldCheck,
   ChevronLeft,
+  Lock,
 } from "lucide-react";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -42,23 +42,129 @@ export default function P2PBeamReceiverPage() {
     fileType: string;
   } | null>(null);
   const [status, setStatus] = useState<
-    "connecting" | "receiving" | "completed" | "error"
+    "pin" | "connecting" | "receiving" | "completed" | "error"
   >("connecting");
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receivedBytes, setReceivedBytes] = useState(0);
   const [speedMBps, setSpeedMBps] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
+  const pendingBeamDataRef = useRef<{ beamDocId: string; data: any } | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
   const startedRef = useRef(false);
+
+  const connectPeer = async (beamDocId: string, data: any) => {
+    setStatus("connecting");
+    try {
+      const beamRef = doc(db, "files", beamDocId);
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      pcRef.current = pc;
+
+      let totalBytes = 0;
+      let lastBytes = 0;
+      let lastUiTick = Date.now();
+      let lastTick = Date.now();
+      chunksRef.current = [];
+
+      pc.ondatachannel = (event) => {
+        const channel = event.channel;
+        channel.binaryType = "arraybuffer";
+
+        channel.onopen = () => {
+          setStatus("receiving");
+          lastUiTick = Date.now();
+          lastTick = Date.now();
+        };
+
+        channel.onmessage = (msgEvent) => {
+          if (typeof msgEvent.data === "string") {
+            if (msgEvent.data === "__EOF__") {
+              setReceivedBytes(totalBytes);
+              const blob = new Blob(chunksRef.current, {
+                type: data.fileType || "application/octet-stream",
+              });
+              const url = window.URL.createObjectURL(blob);
+              setDownloadUrl(url);
+              setStatus("completed");
+              triggerBrowserDownload(url, data.fileName);
+              return;
+            }
+          } else if (msgEvent.data instanceof ArrayBuffer) {
+            chunksRef.current.push(msgEvent.data);
+            totalBytes += msgEvent.data.byteLength;
+
+            const now = Date.now();
+            if (now - lastUiTick >= 150) {
+              setReceivedBytes(totalBytes);
+              lastUiTick = now;
+            }
+            if (now - lastTick >= 400) {
+              const deltaMB = (totalBytes - lastBytes) / (1024 * 1024);
+              const deltaSec = (now - lastTick) / 1000;
+              setSpeedMBps(Number((deltaMB / deltaSec).toFixed(2)));
+              lastBytes = totalBytes;
+              lastTick = now;
+            }
+          }
+        };
+      };
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          addDoc(
+            collection(db, "files", beamDocId, "receiverCandidates"),
+            e.candidate.toJSON()
+          ).catch(() => {});
+        }
+      };
+
+      await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      await setDoc(
+        beamRef,
+        { answer: { type: answer.type, sdp: answer.sdp } },
+        { merge: true }
+      );
+
+      const unsubCandidates = onSnapshot(
+        collection(db, "files", beamDocId, "senderCandidates"),
+        (candSnap) => {
+          candSnap.docChanges().forEach((change) => {
+            if (change.type === "added") {
+              pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(
+                () => {}
+              );
+            }
+          });
+        }
+      );
+
+      const unsubRoom = onSnapshot(beamRef, (roomSnap) => {
+        if (!roomSnap.exists() && totalBytes < (data.fileSize || 1)) {
+          setStatus("error");
+          setErrorMsg("Sender disconnected before transfer finished.");
+        }
+      });
+
+      cleanupRef.current = () => {
+        unsubCandidates();
+        unsubRoom();
+      };
+    } catch (err: any) {
+      setStatus("error");
+      setErrorMsg("P2P connection failed: " + (err?.message || "Unknown error"));
+    }
+  };
 
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-
-    let unsubCandidates: (() => void) | null = null;
-    let unsubRoom: (() => void) | null = null;
 
     const startReceiver = async () => {
       try {
@@ -87,96 +193,13 @@ export default function P2PBeamReceiverPage() {
           fileType: data.fileType || "application/octet-stream",
         });
 
-        const pc = new RTCPeerConnection(ICE_SERVERS);
-        pcRef.current = pc;
+        if (data.pinHash) {
+          pendingBeamDataRef.current = { beamDocId, data };
+          setStatus("pin");
+          return;
+        }
 
-        let totalBytes = 0;
-        let lastBytes = 0;
-        let lastUiTick = Date.now();
-        let lastTick = Date.now();
-        chunksRef.current = [];
-
-        pc.ondatachannel = (event) => {
-          const channel = event.channel;
-          channel.binaryType = "arraybuffer";
-
-          channel.onopen = () => {
-            setStatus("receiving");
-            lastUiTick = Date.now();
-            lastTick = Date.now();
-          };
-
-          channel.onmessage = (msgEvent) => {
-            if (typeof msgEvent.data === "string") {
-              if (msgEvent.data === "__EOF__") {
-                setReceivedBytes(totalBytes);
-                const blob = new Blob(chunksRef.current, {
-                  type: data.fileType || "application/octet-stream",
-                });
-                const url = window.URL.createObjectURL(blob);
-                setDownloadUrl(url);
-                setStatus("completed");
-                triggerBrowserDownload(url, data.fileName);
-                return;
-              }
-            } else if (msgEvent.data instanceof ArrayBuffer) {
-              chunksRef.current.push(msgEvent.data);
-              totalBytes += msgEvent.data.byteLength;
-
-              const now = Date.now();
-              if (now - lastUiTick >= 150) {
-                setReceivedBytes(totalBytes);
-                lastUiTick = now;
-              }
-              if (now - lastTick >= 400) {
-                const deltaMB = (totalBytes - lastBytes) / (1024 * 1024);
-                const deltaSec = (now - lastTick) / 1000;
-                setSpeedMBps(Number((deltaMB / deltaSec).toFixed(2)));
-                lastBytes = totalBytes;
-                lastTick = now;
-              }
-            }
-          };
-        };
-
-        pc.onicecandidate = (e) => {
-          if (e.candidate) {
-            addDoc(
-              collection(db, "files", beamDocId, "receiverCandidates"),
-              e.candidate.toJSON()
-            ).catch(() => {});
-          }
-        };
-
-        await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-
-        await setDoc(
-          beamRef,
-          { answer: { type: answer.type, sdp: answer.sdp } },
-          { merge: true }
-        );
-
-        unsubCandidates = onSnapshot(
-          collection(db, "files", beamDocId, "senderCandidates"),
-          (candSnap) => {
-            candSnap.docChanges().forEach((change) => {
-              if (change.type === "added") {
-                pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(
-                  () => {}
-                );
-              }
-            });
-          }
-        );
-
-        unsubRoom = onSnapshot(beamRef, (roomSnap) => {
-          if (!roomSnap.exists() && totalBytes < (data.fileSize || 1)) {
-            setStatus("error");
-            setErrorMsg("Sender disconnected before transfer finished.");
-          }
-        });
+        await connectPeer(beamDocId, data);
       } catch (err: any) {
         setStatus("error");
         setErrorMsg("P2P connection failed: " + (err?.message || "Unknown error"));
@@ -186,11 +209,23 @@ export default function P2PBeamReceiverPage() {
     startReceiver();
 
     return () => {
-      if (unsubCandidates) unsubCandidates();
-      if (unsubRoom) unsubRoom();
+      cleanupRef.current?.();
       pcRef.current?.close();
     };
   }, [id]);
+
+  const handleVerifyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pending = pendingBeamDataRef.current;
+    if (!pending || !pinInput.trim()) return;
+    const hashed = await hashPasscode(pinInput.trim());
+    if (hashed !== pending.data.pinHash) {
+      setPinError("Incorrect PIN. Try again.");
+      return;
+    }
+    setPinError(null);
+    await connectPeer(pending.beamDocId, pending.data);
+  };
 
   const progress =
     meta && meta.fileSize > 0
@@ -218,7 +253,40 @@ export default function P2PBeamReceiverPage() {
       </div>
 
       <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-3 my-auto">
-        {status === "error" ? (
+        {status === "pin" ? (
+          <form
+            onSubmit={handleVerifyPin}
+            className="w-full glass-frosted border border-slate-300 dark:border-white/20 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-5"
+          >
+            <div className="w-16 h-16 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 flex items-center justify-center">
+              <Lock size={28} />
+            </div>
+            <div>
+              <h1 className="text-xl font-extrabold">Beam PIN Required</h1>
+              <p className="text-xs text-slate-600 dark:text-gray-400 mt-1">
+                {meta?.fileName} ({meta ? formatSize(meta.fileSize) : ""})
+              </p>
+            </div>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={8}
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="Enter PIN"
+              autoFocus
+              className="w-full px-4 py-3 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-center font-mono text-xl font-bold tracking-[0.3em]"
+            />
+            {pinError && <p className="text-xs text-red-500 font-semibold">{pinError}</p>}
+            <button
+              type="submit"
+              disabled={!pinInput.trim()}
+              className="w-full py-3 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs disabled:opacity-40"
+            >
+              Unlock &amp; Stream File
+            </button>
+          </form>
+        ) : status === "error" ? (
           <div className="w-full glass-frosted border border-slate-300 dark:border-white/20 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-5">
             <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
               <AlertTriangle size={30} className="text-red-500 dark:text-red-400" />
