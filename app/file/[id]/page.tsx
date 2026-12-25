@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
+import { AudioPreviewPlayer, VideoPreviewPlayer } from "@/components/ui/MediaPreviewPlayer";
 import JSZip from "jszip";
 import {
   FileMetadata,
@@ -571,25 +572,13 @@ export default function SharedFilePage() {
               className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
             />
           ) : category === "audio" ? (
-            <div className="flex flex-col items-center gap-5 p-8 w-full max-w-md glass-frosted rounded-3xl border border-white/15">
-              <div className="w-24 h-24 rounded-3xl glass-clear border border-white/15 flex items-center justify-center">
-                <Music size={40} className="text-white" />
-              </div>
-              <div className="text-center">
-                <p className="font-bold text-base text-white">{activeFile.fileName}</p>
-                <p className="text-xs font-mono text-gray-400 mt-1">
-                  {formatSize(activeFile.fileSize)}
-                </p>
-              </div>
-              <audio controls autoPlay src={blobUrl} className="w-full" style={{ colorScheme: "dark" }} />
-            </div>
-          ) : category === "video" ? (
-            <video
-              controls
-              autoPlay
+            <AudioPreviewPlayer
               src={blobUrl}
-              className="max-w-full max-h-[82vh] rounded-xl shadow-2xl"
+              fileName={activeFile.fileName}
+              subtitle={`${activeFile.fileType} • ${formatSize(activeFile.fileSize)}`}
             />
+          ) : category === "video" ? (
+            <VideoPreviewPlayer src={blobUrl} maxHeight="74vh" />
           ) : category === "pdf" ? (
             <iframe
               src={`${blobUrl}#view=FitH`}

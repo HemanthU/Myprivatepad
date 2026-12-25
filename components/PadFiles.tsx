@@ -10,6 +10,7 @@ import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
 import { useToast } from "@/hooks/useToast";
 import PromptModal from "@/components/ui/PromptModal";
+import { AudioPreviewPlayer, VideoPreviewPlayer } from "@/components/ui/MediaPreviewPlayer";
 import Tesseract from "tesseract.js";
 import JSZip from "jszip";
 import {
@@ -1733,18 +1734,15 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               ) : previewCategory === "image" ? (
                 <img src={previewBlobUrl} alt={previewFile.fileName} className="max-w-full max-h-full object-contain p-4 select-none" />
               ) : previewCategory === "audio" ? (
-                <div className="flex flex-col items-center gap-6 p-8 w-full max-w-md">
-                  <div className="w-28 h-28 rounded-3xl glass-frosted border border-white/15 flex items-center justify-center shadow-2xl">
-                    <Music size={46} className="text-white" />
-                  </div>
-                  <div className="text-center">
-                    <p className="font-bold text-base mb-1 text-white">{previewFile.fileName}</p>
-                    <p className="text-gray-400 text-xs font-mono">{previewFile.fileType} • {formatSize(previewFile.fileSize)}</p>
-                  </div>
-                  <audio ref={audioRef} controls autoPlay src={previewBlobUrl} className="w-full rounded-xl" style={{ colorScheme: "dark" }} />
+                <div className="p-4 w-full flex items-center justify-center">
+                  <AudioPreviewPlayer
+                    src={previewBlobUrl}
+                    fileName={previewFile.fileName}
+                    subtitle={`${previewFile.fileType} • ${formatSize(previewFile.fileSize)}`}
+                  />
                 </div>
               ) : previewCategory === "video" ? (
-                <video controls autoPlay src={previewBlobUrl} className="max-w-full max-h-full rounded-xl shadow-2xl" style={{ maxHeight: "calc(92vh - 120px)" }} />
+                <VideoPreviewPlayer src={previewBlobUrl} />
               ) : previewCategory === "pdf" ? (
                 <iframe src={`${previewBlobUrl}#view=FitH`} className="w-full h-full border-none bg-white rounded-xl" />
               ) : previewCategory === "office" ? (
