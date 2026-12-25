@@ -11,6 +11,7 @@ import { usePrompt } from "@/hooks/usePrompt";
 import { useToast } from "@/hooks/useToast";
 import PromptModal from "@/components/ui/PromptModal";
 import { AudioPreviewPlayer, VideoPreviewPlayer } from "@/components/ui/MediaPreviewPlayer";
+import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import Tesseract from "tesseract.js";
 import JSZip from "jszip";
 import {
@@ -2153,26 +2154,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 </div>
               </>
             ) : (
-              <div className="flex flex-col items-center gap-3 pt-1">
-                <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm">
-                  <QRCodeSVG value={generatedShareUrl} size={136} bgColor="#ffffff" fgColor="#0f172a" />
-                </div>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-gray-400">
-                  Scan QR or copy link to open on any device
-                </p>
-                <div className="w-full p-3 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono text-slate-900 dark:text-white truncate">{generatedShareUrl}</span>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(generatedShareUrl);
-                      toast("Copied link!", "success");
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 flex items-center gap-1"
-                  >
-                    <Copy size={12} /> Copy
-                  </button>
-                </div>
-                <div className="w-full flex gap-2">
+              <div className="w-full flex flex-col items-center gap-3 pt-1">
+                {/* Row 1: Action Buttons */}
+                <div className="w-full flex items-center gap-2">
                   {canNativeShare && (
                     <button
                       onClick={() =>
@@ -2181,18 +2165,47 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                           shareTarget.length > 1 ? `${shareTarget.length} files` : shareTarget[0].fileName
                         )
                       }
-                      className="flex-1 py-2.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-xs flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-xs flex items-center justify-center gap-1.5"
                     >
                       <Share2 size={14} /> Share via App...
                     </button>
                   )}
                   <button
                     onClick={() => setShareTarget(null)}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs"
+                    className="flex-1 py-2 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs"
                   >
                     Done
                   </button>
                 </div>
+
+                {/* Row 2: Share URL Copy Bar */}
+                <div className="w-full relative">
+                  <input
+                    readOnly
+                    value={generatedShareUrl}
+                    className="w-full bg-slate-100 dark:bg-white/10 border border-slate-300 dark:border-white/20 rounded-2xl py-2.5 px-4 text-xs font-mono text-slate-900 dark:text-white outline-none pr-12"
+                  />
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(generatedShareUrl);
+                      toast("Copied link!", "success");
+                    }}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black flex items-center justify-center"
+                    title="Copy Share URL"
+                  >
+                    <Copy size={14} />
+                  </button>
+                </div>
+
+                {/* Full-Width Max Thermal Receipt */}
+                <ThermalReceipt
+                  title="*** PADX SHARE ***"
+                  subtitle={shareTarget.length > 1 ? `${shareTarget.length} Files Bundle` : shareTarget[0].fileName}
+                  meta={shareTarget.length === 1 ? formatSize(shareTarget[0].fileSize) : undefined}
+                  qrValue={generatedShareUrl}
+                  qrSize={210}
+                  scanInstruction="POINT CAMERA TO OPEN"
+                />
               </div>
             )}
           </div>
@@ -2399,139 +2412,77 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       {/* P2P Direct File Beam Modal (Unlimited File Size) */}
       {beamSession && (
-        <div className="fixed inset-0 z-[115] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150 overflow-y-auto">
-          <div className="w-full max-w-md glass-frosted rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 animate-in zoom-in-95 duration-150 my-auto">
-            <div className="w-full flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                <Radio size={12} className={beamSession.status === "streaming" ? "animate-pulse" : ""} /> P2P Direct Beam
-              </span>
+        <div className="fixed inset-0 z-[115] bg-black/75 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150 overflow-y-auto">
+          <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-3 relative animate-in zoom-in-95 duration-150 text-white my-auto">
+            {/* Row 1: Beam Code + Status + Close Button */}
+            <div className="w-full flex items-center gap-2">
+              <div className="flex-1 flex items-center justify-between gap-2 bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl px-3.5 py-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Radio size={14} className={beamSession.status === "streaming" ? "animate-pulse text-emerald-400 shrink-0" : "text-gray-300 shrink-0"} />
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-gray-300 shrink-0">CODE</span>
+                  <span className="text-base sm:text-lg font-mono font-black tracking-[0.22em] text-white truncate">
+                    {beamSession.id}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(beamSession.id);
+                    toast(`Copied code "${beamSession.id}"!`, "success");
+                  }}
+                  className="p-1.5 rounded-xl bg-white text-black hover:bg-gray-200 transition-all shrink-0 flex items-center justify-center shadow-md active:scale-95"
+                  title="Copy Beam Code"
+                >
+                  <Copy size={14} />
+                </button>
+              </div>
               <button
                 onClick={stopP2PBeam}
-                className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white"
+                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-white border border-white/15 shrink-0"
                 title="Close & Cancel Beam"
               >
                 <X size={18} />
               </button>
             </div>
 
-            {/* 6-Character Beam Code Box (icon-only copy) */}
-            <div className="w-full p-3.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 flex items-center justify-between gap-3">
-              <div className="text-left">
-                <p className="text-[10px] uppercase tracking-wider font-bold text-slate-500 dark:text-gray-400">
-                  Beam Code (enter at /beam)
-                </p>
-                <p className="text-2xl font-mono font-black tracking-[0.25em] text-slate-900 dark:text-white">
-                  {beamSession.id}
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(beamSession.id);
-                  toast(`Copied code "${beamSession.id}"!`, "success");
-                }}
-                className="p-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black shrink-0 flex items-center justify-center hover:opacity-90"
-                title="Copy Beam Code"
-              >
-                <Copy size={15} />
-              </button>
-            </div>
-
-            {/* Beam URL Box (icon-only copy) */}
-            <div className="w-full p-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">
-              <span className="text-xs font-mono text-slate-900 dark:text-white truncate">{beamSession.url}</span>
+            {/* Row 2: Beam URL Copy Bar */}
+            <div className="w-full relative">
+              <input
+                readOnly
+                value={beamSession.url}
+                className="w-full bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl py-2.5 px-4 text-xs font-mono text-white outline-none pr-12"
+              />
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(beamSession.url);
                   toast("Beam link copied!", "success");
                 }}
-                className="p-2 rounded-lg bg-slate-900 text-white dark:bg-white dark:text-black shrink-0 flex items-center justify-center hover:opacity-90"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-xl bg-white text-black hover:bg-gray-200 transition-all shrink-0 flex items-center justify-center shadow-md active:scale-95"
                 title="Copy Beam URL"
               >
                 <Copy size={14} />
               </button>
             </div>
 
-            {/* Black Printer Slot + White Thermal Receipt */}
-            <div className="w-full flex flex-col items-center pt-1">
-              <div className="w-64 sm:w-72 h-3 bg-black rounded-full border border-white/25 shadow-[inset_0_2px_6px_rgba(0,0,0,0.95)] relative z-20 mb-[-5px]" />
-              <div className="animate-receipt-print w-64 sm:w-72 bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-sm receipt-sawtooth shadow-[0_20px_40px_rgba(0,0,0,0.35)] border-x border-t border-slate-200/90 pt-4 pb-6 px-4 flex flex-col items-center relative z-10 font-mono">
-                <div className="w-full text-center space-y-0.5 border-b border-dashed border-slate-300 pb-2">
-                  <p className="text-[11px] font-black tracking-widest uppercase text-slate-800">*** PADX BEAM ***</p>
-                  <p className="text-[10px] text-slate-700 font-bold truncate">{beamSession.file.name}</p>
-                  <p className="text-[9px] text-slate-500">{formatSize(beamSession.file.size)} • CODE: {beamSession.id}</p>
-                </div>
-
-                <div className="p-2.5 bg-white rounded-2xl border border-slate-200/90 shadow-inner my-2.5 flex items-center justify-center">
-                  <QRCodeSVG value={beamSession.url} size={132} bgColor="#ffffff" fgColor="#0f172a" level="Q" includeMargin={false} />
-                </div>
-
-                <div className="w-full text-center border-t border-dashed border-slate-300 pt-1.5">
-                  <p className="text-[10px] font-extrabold tracking-wider uppercase text-slate-800">POINT CAMERA TO RECEIVE</p>
-                  <p className="text-[8px] text-slate-400 mt-0.5">ENCRYPTED VIA WEBRTC</p>
-                </div>
-
-                <svg viewBox="0 0 212 34" className="w-44 h-7 opacity-85 mt-2" role="img" aria-label="HEMU barcode art">
-                  <rect x="2" y="2" width="1.5" height="30" fill="#0f172a" />
-                  <rect x="5" y="2" width="1" height="30" fill="#0f172a" />
-                  <rect x="8" y="2" width="2.5" height="30" fill="#0f172a" />
-                  <rect x="13" y="2" width="1" height="30" fill="#0f172a" />
-                  <rect x="20" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="25" y="2" width="2" height="30" fill="#0f172a" />
-                  <rect x="29" y="14" width="2.5" height="6" fill="#0f172a" />
-                  <rect x="33.5" y="14" width="2.5" height="6" fill="#0f172a" />
-                  <rect x="38" y="14" width="2.5" height="6" fill="#0f172a" />
-                  <rect x="42.5" y="2" width="2" height="30" fill="#0f172a" />
-                  <rect x="46.5" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="55" y="2" width="1" height="30" fill="#0f172a" opacity="0.25" />
-                  <rect x="62" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="67" y="2" width="2" height="30" fill="#0f172a" />
-                  {[71, 75.5, 80, 84.5, 89].map((xPos) => (
-                    <g key={`be-${xPos}`}>
-                      <rect x={xPos} y="2" width="2.5" height="6" fill="#0f172a" />
-                      <rect x={xPos} y="14" width="2.5" height="6" fill="#0f172a" />
-                      <rect x={xPos} y="26" width="2.5" height="6" fill="#0f172a" />
-                    </g>
-                  ))}
-                  <rect x="97" y="2" width="1" height="30" fill="#0f172a" opacity="0.25" />
-                  <rect x="104" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="109" y="2" width="2" height="30" fill="#0f172a" />
-                  <rect x="113" y="6" width="2.5" height="10" fill="#0f172a" />
-                  <rect x="117.5" y="11" width="2.5" height="12" fill="#0f172a" />
-                  <rect x="122" y="15" width="2.5" height="12" fill="#0f172a" />
-                  <rect x="126.5" y="11" width="2.5" height="12" fill="#0f172a" />
-                  <rect x="131" y="6" width="2.5" height="10" fill="#0f172a" />
-                  <rect x="135.5" y="2" width="2" height="30" fill="#0f172a" />
-                  <rect x="139.5" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="148" y="2" width="1" height="30" fill="#0f172a" opacity="0.25" />
-                  <rect x="155" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="160" y="2" width="2" height="30" fill="#0f172a" />
-                  {[164, 168.5, 173, 177.5].map((xPos) => (
-                    <rect key={`bu-${xPos}`} x={xPos} y="25" width="2.5" height="7" fill="#0f172a" />
-                  ))}
-                  <rect x="182" y="2" width="2" height="30" fill="#0f172a" />
-                  <rect x="186" y="2" width="3" height="30" fill="#0f172a" />
-                  <rect x="195" y="2" width="1" height="30" fill="#0f172a" />
-                  <rect x="198" y="2" width="2.5" height="30" fill="#0f172a" />
-                  <rect x="203" y="2" width="1" height="30" fill="#0f172a" />
-                  <rect x="206" y="2" width="1.5" height="30" fill="#0f172a" />
-                </svg>
-              </div>
-            </div>
-
-            <div className="w-full space-y-1.5">
-              <div className="w-full bg-slate-300/60 dark:bg-white/10 rounded-full h-2 overflow-hidden">
-                <div
-                  className="bg-slate-900 dark:bg-white h-full transition-all duration-150 rounded-full"
-                  style={{ width: `${Math.max(4, beamSession.progress)}%` }}
-                />
-              </div>
-              <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400">
-                {beamSession.status === "waiting" && "Waiting for receiver to open link or scan QR..."}
-                {beamSession.status === "streaming" && `Streaming direct: ${beamSession.progress}%`}
-                {beamSession.status === "completed" && "Transfer complete!"}
-                {beamSession.status === "error" && "P2P connection error."}
-              </p>
-            </div>
+            {/* Full-Width Max Thermal Receipt */}
+            <ThermalReceipt
+              title="*** PADX BEAM ***"
+              subtitle={beamSession.file.name}
+              meta={`${formatSize(beamSession.file.size)} • CODE: ${beamSession.id}`}
+              qrValue={beamSession.url}
+              qrSize={220}
+              scanInstruction="POINT CAMERA TO RECEIVE"
+              progress={{
+                percent: beamSession.progress,
+                label:
+                  beamSession.status === "waiting"
+                    ? "Waiting for receiver to open link or scan QR..."
+                    : beamSession.status === "streaming"
+                      ? `Streaming direct: ${beamSession.progress}%`
+                      : beamSession.status === "completed"
+                        ? "Transfer complete!"
+                        : "P2P connection error.",
+              }}
+            />
           </div>
         </div>
       )}
