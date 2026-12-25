@@ -270,7 +270,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
       >
         <div className="w-full flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-            <ShieldCheck size={12} /> Receive P2P Beam
+            <ShieldCheck size={12} /> Receive P2P Drop
           </span>
           <button
             onClick={onClose}
@@ -290,7 +290,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
             className="w-full flex flex-col gap-4"
           >
             <div className="space-y-1">
-              <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">Enter 6-Digit Beam Code</h3>
+              <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">Enter 6-Digit Drop Code</h3>
               <p className="text-xs text-slate-600 dark:text-gray-400">
                 Stream any file directly from the sender without leaving your pad.
               </p>
@@ -309,7 +309,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
                 type="button"
                 onClick={() => setShowQrScanner(true)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-slate-600 dark:text-gray-300"
-                title="Scan Beam QR Code"
+                title="Scan Drop QR Code"
               >
                 <QrCode size={15} />
               </button>
@@ -329,7 +329,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
               <Lock size={24} className="text-slate-900 dark:text-white" />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Beam PIN Required</h3>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Drop PIN Required</h3>
               <p className="text-xs text-slate-600 dark:text-gray-400 mt-0.5 truncate max-w-xs">
                 {meta?.fileName} ({meta ? formatSize(meta.fileSize) : ""})
               </p>
@@ -359,7 +359,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
               <AlertTriangle size={26} className="text-red-500 dark:text-red-400" />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Beam Unavailable</h3>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Drop Unavailable</h3>
               <p className="text-xs text-slate-600 dark:text-gray-400 mt-1">{errorMsg}</p>
             </div>
             <div className="w-full flex gap-2">
@@ -448,7 +448,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
         onClose={() => setShowQrScanner(false)}
         onScan={(decoded) => {
           setShowQrScanner(false);
-          const match = decoded.match(/\/beam\/([A-Za-z0-9]+)/);
+          const match = decoded.match(/\/(?:drop|beam)\/([A-Za-z0-9]+)/);
           const extracted = (match ? match[1] : decoded.trim()).toUpperCase();
           if (extracted) {
             setCodeInput(extracted);

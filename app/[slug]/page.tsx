@@ -969,6 +969,15 @@ export default function NotePage() {
                       toast("Write some code first", "info");
                       return;
                     }
+                    if (activeLanguage === "json") {
+                      try {
+                        JSON.parse(localText);
+                        setCodeOutput({ text: "Valid JSON!", error: false });
+                      } catch (e: any) {
+                        setCodeOutput({ text: e?.message || "Invalid JSON", error: true });
+                      }
+                      return;
+                    }
                     setRunningCode(true);
                     try {
                       const res = await fetch("/api/execute", {

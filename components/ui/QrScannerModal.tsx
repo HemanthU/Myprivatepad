@@ -90,7 +90,7 @@ export default function QrScannerModal({ isOpen, onClose, onScan }: QrScannerMod
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Camera size={16} />
-            <span className="text-sm font-bold">Scan Beam QR Code</span>
+            <span className="text-sm font-bold">Scan Drop QR Code</span>
           </div>
           <button
             onClick={onClose}
@@ -119,7 +119,7 @@ export default function QrScannerModal({ isOpen, onClose, onScan }: QrScannerMod
         </div>
 
         <p className="text-[11px] font-mono text-center text-gray-400">
-          Point camera at any PadX Beam QR receipt
+          Point camera at any PadX Drop QR receipt
         </p>
       </div>
     </div>

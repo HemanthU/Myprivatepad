@@ -296,19 +296,19 @@ export default function PadFiles({
         if (acceptedFiles.length === 1) {
           startP2PBeam(acceptedFiles[0]);
         } else {
-          toast(`Packaging ${acceptedFiles.length} files for P2P Beam...`, "info");
+          toast(`Packaging ${acceptedFiles.length} files for P2P Drop...`, "info");
           const zip = new JSZip();
           acceptedFiles.forEach((f) => zip.file(f.name, f));
           zip
             .generateAsync({ type: "blob", compression: "STORE" })
             .then((blob) => {
-              const bundleFile = new File([blob], `padx-beam-${acceptedFiles.length}-files.zip`, {
+              const bundleFile = new File([blob], `padx-drop-${acceptedFiles.length}-files.zip`, {
                 type: "application/zip",
               });
               startP2PBeam(bundleFile);
             })
             .catch(() => {
-              toast("Failed to package batch for P2P Beam.", "error");
+              toast("Failed to package batch for P2P Drop.", "error");
             });
         }
         return;
@@ -963,7 +963,7 @@ export default function PadFiles({
     for (let i = 0; i < 6; i++) {
       beamId += chars[Math.floor(Math.random() * chars.length)];
     }
-    const beamUrl = `${window.location.origin}/beam/${beamId}`;
+    const beamUrl = `${window.location.origin}/drop/${beamId}`;
     setBeamSession({ id: beamId, file, url: beamUrl, status: "waiting", progress: 0 });
 
     try {
@@ -1020,7 +1020,7 @@ export default function PadFiles({
         if (channel.readyState === "open") {
           channel.send("__EOF__");
           setBeamSession((prev) => (prev ? { ...prev, status: "completed", progress: 100 } : null));
-          toast(`P2P Beam "${file.name}" complete!`, "success");
+          toast(`P2P Drop "${file.name}" complete!`, "success");
         }
       };
 
@@ -1070,7 +1070,7 @@ export default function PadFiles({
         unsubCand();
       };
       navigator.clipboard.writeText(beamId).catch(() => {});
-      toast(`P2P Beam code "${beamId}" copied! Keep this tab open until transfer finishes.`, "info");
+      toast(`P2P Drop code "${beamId}" copied! Keep this tab open until transfer finishes.`, "info");
     } catch {
       setBeamSession((prev) => (prev ? { ...prev, status: "error" } : null));
     }
@@ -1616,9 +1616,9 @@ export default function PadFiles({
                   maxLength={8}
                   value={beamPin}
                   onChange={(e) => setBeamPin(e.target.value)}
-                  placeholder="Beam PIN"
+                  placeholder="Drop PIN"
                   className="w-24 pl-7 pr-2.5 py-2 rounded-2xl glass-clear border border-emerald-500/40 text-xs font-mono text-foreground placeholder:text-slate-400 outline-none"
-                  title="Optional PIN lock for P2P Beam"
+                  title="Optional PIN lock for P2P Drop"
                 />
               </div>
             )}
@@ -1693,7 +1693,7 @@ export default function PadFiles({
               onClick={() => setShowReceiveBeam(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-foreground"
             >
-              <Radio size={13} /> Receive P2P Code
+              <Radio size={13} /> Receive Drop Code
             </button>
           </div>
         </div>
@@ -1817,7 +1817,7 @@ export default function PadFiles({
                       );
                       return;
                     }
-                    toast(`Preparing ${targets.length} files for P2P Beam...`, "info");
+                    toast(`Preparing ${targets.length} files for P2P Drop...`, "info");
                     const zip = new JSZip();
                     await runPool(targets, 4, async (f) => {
                       const url = await fetchFileBlob(f);
@@ -1827,14 +1827,14 @@ export default function PadFiles({
                     });
                     const zipBlob = await zip.generateAsync({ type: "blob", compression: "STORE" });
                     startP2PBeam(
-                      new File([zipBlob], `padx-beam-${targets.length}-files.zip`, {
+                      new File([zipBlob], `padx-drop-${targets.length}-files.zip`, {
                         type: "application/zip",
                       })
                     );
                   }}
                   className="px-3.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 transition-all"
                 >
-                  <Radio size={13} /> Beam P2P
+                  <Radio size={13} /> Drop P2P
                 </button>
                 <button
                   disabled={selectedFileIds.length === 0}
@@ -2658,7 +2658,7 @@ export default function PadFiles({
                     toast(`Copied code "${beamSession.id}"!`, "success");
                   }}
                   className="p-1.5 rounded-xl bg-white text-black hover:bg-gray-200 transition-all shrink-0 flex items-center justify-center shadow-md active:scale-95"
-                  title="Copy Beam Code"
+                  title="Copy Drop Code"
                 >
                   <Copy size={14} />
                 </button>
@@ -2666,13 +2666,13 @@ export default function PadFiles({
               <button
                 onClick={stopP2PBeam}
                 className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-white border border-white/15 shrink-0"
-                title="Close & Cancel Beam"
+                title="Close & Cancel Drop"
               >
                 <X size={18} />
               </button>
             </div>
 
-            {/* Row 2: Beam URL Copy Bar */}
+            {/* Row 2: Drop URL Copy Bar */}
             <div className="w-full relative">
               <input
                 readOnly
@@ -2682,10 +2682,10 @@ export default function PadFiles({
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(beamSession.url);
-                  toast("Beam link copied!", "success");
+                  toast("Drop link copied!", "success");
                 }}
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-xl bg-white text-black hover:bg-gray-200 transition-all shrink-0 flex items-center justify-center shadow-md active:scale-95"
-                title="Copy Beam URL"
+                title="Copy Drop URL"
               >
                 <Copy size={14} />
               </button>
@@ -2693,7 +2693,7 @@ export default function PadFiles({
 
             {/* Full-Width Max Thermal Receipt */}
             <ThermalReceipt
-              title="*** PADX BEAM ***"
+              title="*** PADX DROP ***"
               subtitle={beamSession.file.name}
               meta={`${formatSize(beamSession.file.size)} • CODE: ${beamSession.id}`}
               statusLabel={beamPin.trim() ? "SECURITY:" : undefined}
