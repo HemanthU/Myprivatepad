@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 
+function cleanEnv(val?: string): string {
+  return (val || "").replace(/\\n/g, "").trim();
+}
+
 function parseUploadThingApiKey(token?: string): string | null {
-  if (!token) return null;
+  const cleaned = cleanEnv(token);
+  if (!cleaned) return null;
   try {
-    const decoded = JSON.parse(Buffer.from(token, "base64").toString("utf8"));
-    return decoded?.apiKey || null;
+    const decoded = JSON.parse(Buffer.from(cleaned, "base64").toString("utf8"));
+    return cleanEnv(decoded?.apiKey) || null;
   } catch {
-    return token.startsWith("sk_") ? token : null;
+    return cleaned.startsWith("sk_") ? cleaned : null;
   }
 }
 
@@ -19,8 +24,8 @@ export async function POST(req: Request) {
     }
 
     if (storageProvider === "supabase") {
-      const baseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
-      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const baseUrl = cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL).replace(/\/$/, "");
+      const serviceKey = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
       if (baseUrl && serviceKey) {
         await fetch(`${baseUrl}/storage/v1/object/padx-files/${storageKey}`, {
           method: "DELETE",
@@ -43,9 +48,9 @@ export async function POST(req: Request) {
         }).catch(() => {});
       }
     } else if (storageProvider === "cloudinary") {
-      const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
-      const apiKey = process.env.CLOUDINARY_API_KEY;
-      const apiSecret = process.env.CLOUDINARY_API_SECRET;
+      const cloudName = cleanEnv(process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME);
+      const apiKey = cleanEnv(process.env.CLOUDINARY_API_KEY);
+      const apiSecret = cleanEnv(process.env.CLOUDINARY_API_SECRET);
       if (cloudName && apiKey && apiSecret) {
         const timestamp = Math.floor(Date.now() / 1000);
         const toSign = `public_id=${storageKey}&timestamp=${timestamp}${apiSecret}`;

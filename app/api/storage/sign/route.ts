@@ -3,27 +3,32 @@ import crypto from "crypto";
 
 type ProviderName = "supabase" | "uploadthing" | "cloudinary";
 
+function cleanEnv(val?: string): string {
+  return (val || "").replace(/\\n/g, "").trim();
+}
+
 function parseUploadThingApiKey(token?: string): string | null {
-  if (!token) return null;
+  const cleaned = cleanEnv(token);
+  if (!cleaned) return null;
   try {
-    const decoded = JSON.parse(Buffer.from(token, "base64").toString("utf8"));
-    return decoded?.apiKey || null;
+    const decoded = JSON.parse(Buffer.from(cleaned, "base64").toString("utf8"));
+    return cleanEnv(decoded?.apiKey) || null;
   } catch {
-    return token.startsWith("sk_") ? token : null;
+    return cleaned.startsWith("sk_") ? cleaned : null;
   }
 }
 
 function getAvailableProviders(): Record<ProviderName, boolean> {
   return {
     cloudinary: !!(
-      process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME &&
-      process.env.CLOUDINARY_API_KEY &&
-      process.env.CLOUDINARY_API_SECRET
+      cleanEnv(process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME) &&
+      cleanEnv(process.env.CLOUDINARY_API_KEY) &&
+      cleanEnv(process.env.CLOUDINARY_API_SECRET)
     ),
     uploadthing: !!parseUploadThingApiKey(process.env.UPLOADTHING_TOKEN),
     supabase: !!(
-      process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.SUPABASE_SERVICE_ROLE_KEY
+      cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL) &&
+      cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY)
     ),
   };
 }
@@ -39,9 +44,9 @@ function getProviderOrder(fileSize: number): ProviderName[] {
 }
 
 async function signCloudinary(padId: string, fileId: string) {
-  const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME!;
-  const apiKey = process.env.CLOUDINARY_API_KEY!;
-  const apiSecret = process.env.CLOUDINARY_API_SECRET!;
+  const cloudName = cleanEnv(process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME);
+  const apiKey = cleanEnv(process.env.CLOUDINARY_API_KEY);
+  const apiSecret = cleanEnv(process.env.CLOUDINARY_API_SECRET);
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = `padx/${padId}`;
   const publicId = fileId;
@@ -64,8 +69,8 @@ async function signCloudinary(padId: string, fileId: string) {
 }
 
 async function signSupabase(padId: string, fileId: string, fileName: string) {
-  const baseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!.replace(/\/$/, "");
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+  const baseUrl = cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL).replace(/\/$/, "");
+  const serviceKey = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const bucket = "padx-files";
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
   const objectPath = `${padId}/${fileId}-${safeName}`;
@@ -140,6 +145,64 @@ async function signUploadThing(fileName: string, fileSize: number, fileType: str
     publicUrl: entry.fileUrl as string,
     storageKey: entry.key as string,
   };
+}
+
+export async function GET() {
+  const available = getAvailableProviders();
+  const status: Record<string, string> = {};
+
+  if (available.supabase) {
+    try {
+      const base = cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL).replace(/\/$/, "");
+      const key = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
+      const r = await fetch(`${base}/storage/v1/bucket/padx-files`, {
+        headers: { Authorization: `Bearer ${key}`, apikey: key },
+      });
+      status.supabase = r.ok ? "working" : `error (${r.status})`;
+    } catch (e: any) {
+      status.supabase = `error (${e?.message || "network"})`;
+    }
+  } else {
+    status.supabase = "missing";
+  }
+
+  if (available.uploadthing) {
+    try {
+      const apiKey = parseUploadThingApiKey(process.env.UPLOADTHING_TOKEN)!;
+      const r = await fetch("https://api.uploadthing.com/v6/getUsageInfo", {
+        method: "POST",
+        headers: { "x-uploadthing-api-key": apiKey, "Content-Type": "application/json" },
+        body: "{}",
+      });
+      status.uploadthing = r.ok ? "working" : `error (${r.status})`;
+    } catch (e: any) {
+      status.uploadthing = `error (${e?.message || "network"})`;
+    }
+  } else {
+    status.uploadthing = "missing";
+  }
+
+  if (available.cloudinary) {
+    try {
+      const cloud = cleanEnv(process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME);
+      const auth = Buffer.from(
+        `${cleanEnv(process.env.CLOUDINARY_API_KEY)}:${cleanEnv(process.env.CLOUDINARY_API_SECRET)}`
+      ).toString("base64");
+      const r = await fetch(`https://api.cloudinary.com/v1_1/${cloud}/ping`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      status.cloudinary = r.ok ? "working" : `error (${r.status})`;
+    } catch (e: any) {
+      status.cloudinary = `error (${e?.message || "network"})`;
+    }
+  } else {
+    status.cloudinary = "missing";
+  }
+
+  return NextResponse.json({
+    providers: status,
+    adminSecretConfigured: !!cleanEnv(process.env.ADMIN_SECRET),
+  });
 }
 
 export async function POST(req: Request) {
