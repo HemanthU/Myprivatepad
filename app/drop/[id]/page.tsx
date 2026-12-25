@@ -13,6 +13,7 @@ import {
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
+import PadXLogo from "@/components/ui/PadXLogo";
 import { formatSize, formatEta, hashPasscode, triggerBrowserDownload, DROP_ICE_SERVERS } from "@/lib/fileUtils";
 import {
   Radio,
@@ -247,11 +248,7 @@ export default function P2PDropReceiverPage() {
               <span>Return</span>
             </button>
           )}
-          <img
-            src="/padx-logo.png"
-            alt="PadX"
-            className="h-7 w-auto rounded-lg object-contain border border-white/15 shadow-sm"
-          />
+          <PadXLogo size="sm" />
         </div>
         <ThemeToggle />
       </div>

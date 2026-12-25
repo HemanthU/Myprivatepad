@@ -24,6 +24,7 @@ import ExportModal from "@/components/ui/ExportModal";
 
 import { logAccessEvent } from "@/lib/accessLogger";
 import { QRCodeSVG } from "qrcode.react";
+import PadXLogo from "@/components/ui/PadXLogo";
 
 export default function NotePage() {
   const params = useParams();
@@ -608,14 +609,10 @@ export default function NotePage() {
           </button>
           <button
             onClick={() => router.push("/")}
-            className="cursor-pointer hover:opacity-85 transition-opacity flex items-center"
+            className="cursor-pointer hover:opacity-80 transition-opacity flex items-center"
             title="PadX Home"
           >
-            <img
-              src="/padx-logo.png"
-              alt="PadX"
-              className="h-8 w-auto rounded-xl object-contain border border-white/15 shadow-sm"
-            />
+            <PadXLogo size="md" />
           </button>
         </div>
         <div className="flex items-center gap-2.5 sm:gap-3.5">
@@ -983,19 +980,37 @@ export default function NotePage() {
                       }
                       return;
                     }
-                    if (activeLanguage === "javascript") {
+                    const looksLikePython =
+                      activeLanguage === "python" ||
+                      (activeLanguage === "plaintext" && /\b(print\(|def |import )\b/.test(localText));
+                    const runAsJs =
+                      activeLanguage === "javascript" ||
+                      (activeLanguage === "plaintext" && !looksLikePython);
+
+                    if (runAsJs) {
                       setRunningCode(true);
                       const workerSrc = `
                         const logs = [];
-                        const fmt = (a) => typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a);
+                        const fmt = (a) => {
+                          if (a === undefined) return 'undefined';
+                          if (typeof a === 'object') { try { return JSON.stringify(a, null, 2); } catch { return String(a); } }
+                          return String(a);
+                        };
                         console.log = (...args) => logs.push(args.map(fmt).join(' '));
                         console.warn = (...args) => logs.push('[warn] ' + args.map(fmt).join(' '));
                         console.error = (...args) => logs.push('[error] ' + args.map(fmt).join(' '));
                         self.onmessage = (e) => {
                           try {
-                            const fn = new Function(e.data);
-                            const res = fn();
-                            if (res !== undefined) logs.push(fmt(res));
+                            const code = String(e.data || '');
+                            let res;
+                            try {
+                              res = (0, eval)(code);
+                            } catch {
+                              res = new Function(code)();
+                            }
+                            if (logs.length === 0 && res !== undefined) {
+                              logs.push(fmt(res));
+                            }
                             self.postMessage({ ok: true, out: logs.join('\\n') || '(No output)' });
                           } catch (err) {
                             self.postMessage({ ok: false, out: (err && err.stack) || String(err) });
@@ -1025,7 +1040,10 @@ export default function NotePage() {
                       const res = await fetch("/api/execute", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ code: localText, language: activeLanguage }),
+                        body: JSON.stringify({
+                          code: localText,
+                          language: looksLikePython ? "python" : activeLanguage,
+                        }),
                       });
                       const data = await res.json();
                       setCodeOutput({

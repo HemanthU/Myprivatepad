@@ -7,6 +7,7 @@ import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import QrScannerModal from "@/components/ui/QrScannerModal";
+import PadXLogo from "@/components/ui/PadXLogo";
 import { formatSize, hashPasscode, DROP_ICE_SERVERS } from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
 import JSZip from "jszip";
@@ -294,15 +295,11 @@ export default function DropHubPage() {
           </div>
         ) : (
           <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col items-center text-center gap-5">
-            {/* PadX Logo + PADX DROP */}
-            <div className="flex flex-col items-center gap-2">
-              <img
-                src="/padx-logo.png"
-                alt="PadX"
-                className="h-10 w-auto rounded-xl object-contain border border-white/15 shadow-md"
-              />
-              <h1 className="text-sm font-black uppercase tracking-[0.28em] text-slate-800 dark:text-white/90">
-                PADX DROP
+            {/* PadX Logo + DROP */}
+            <div className="flex flex-col items-center gap-1.5">
+              <PadXLogo size="lg" />
+              <h1 className="text-xs font-black uppercase tracking-[0.32em] text-slate-600 dark:text-white/75">
+                DROP
               </h1>
             </div>
 

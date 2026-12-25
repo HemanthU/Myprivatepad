@@ -54,10 +54,9 @@ export default function Home() {
 
             <button
               onClick={() => router.push("/drop")}
-              className="w-full p-3.5 rounded-2xl glass-clear hover:glass-frosted border border-slate-300/80 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all"
+              className="w-full p-3.5 rounded-2xl glass-frosted bg-white/70 hover:bg-white/90 dark:bg-white/[0.12] dark:hover:bg-white/[0.2] border border-slate-300/80 dark:border-white/25 text-slate-900 dark:text-white font-semibold text-base flex items-center justify-center active:scale-[0.98] shadow-md transition-all backdrop-blur-xl"
             >
-              <span>PadX Drop</span>
-              <span className="text-xs font-mono opacity-60">• P2P File Transfer</span>
+              PadX Drop
             </button>
           </div>
         </div>
