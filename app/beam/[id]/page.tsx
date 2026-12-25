@@ -12,7 +12,8 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
-import { formatSize, triggerBrowserDownload } from "@/lib/fileUtils";
+import ThermalReceipt from "@/components/ui/ThermalReceipt";
+import { formatSize, formatEta, triggerBrowserDownload } from "@/lib/fileUtils";
 import {
   Radio,
   Download,
@@ -195,26 +196,30 @@ export default function P2PBeamReceiverPage() {
     meta && meta.fileSize > 0
       ? Math.min(100, Math.round((receivedBytes / meta.fileSize) * 100))
       : 0;
+  const eta =
+    meta && status === "receiving"
+      ? formatEta(meta.fileSize - receivedBytes, speedMBps)
+      : "";
+  const beamUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/beam/${id.toUpperCase()}` : "";
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-6 font-sans relative">
-      <div className="absolute top-4 left-4">
+    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-4 sm:p-6 font-sans relative overflow-y-auto">
+      <div className="w-full max-w-md sm:max-w-lg flex items-center justify-between mb-4 pt-2">
         <button
           onClick={() => (window.history.length > 1 ? router.back() : router.push("/"))}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold"
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold"
           title="Return"
         >
           <ChevronLeft size={16} />
           <span>Return</span>
         </button>
-      </div>
-      <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
 
-      <div className="w-full max-w-md glass-frosted border border-slate-300 dark:border-white/20 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-5">
+      <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-3 my-auto">
         {status === "error" ? (
-          <>
+          <div className="w-full glass-frosted border border-slate-300 dark:border-white/20 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-5">
             <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
               <AlertTriangle size={30} className="text-red-500 dark:text-red-400" />
             </div>
@@ -230,56 +235,72 @@ export default function P2PBeamReceiverPage() {
             >
               Return
             </button>
-          </>
+          </div>
         ) : (
           <>
-            <div className="w-16 h-16 rounded-2xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-center">
-              {status === "completed" ? (
-                <CheckCircle2 size={32} className="text-emerald-600 dark:text-emerald-400" />
-              ) : status === "receiving" ? (
-                <Radio size={32} className="text-slate-900 dark:text-white animate-pulse" />
-              ) : (
-                <Loader2 size={30} className="animate-spin text-slate-900 dark:text-white" />
-              )}
-            </div>
-
-            <div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider mb-2">
-                <ShieldCheck size={11} /> Direct WebRTC P2P Beam
-              </span>
-              <h1 className="text-lg font-extrabold break-all">
-                {meta?.fileName || "Connecting to sender..."}
-              </h1>
-              {meta && (
-                <p className="text-xs font-mono text-slate-600 dark:text-gray-400 mt-1">
-                  {formatSize(receivedBytes)} / {formatSize(meta.fileSize)}
-                  {status === "receiving" && speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}
-                </p>
-              )}
-            </div>
-
-            <div className="w-full space-y-2">
-              <div className="w-full bg-slate-300/60 dark:bg-white/10 rounded-full h-2.5 overflow-hidden border border-slate-300/60 dark:border-white/15">
-                <div
-                  className="bg-slate-900 dark:bg-white h-full transition-all duration-150 rounded-full"
-                  style={{ width: `${Math.max(4, progress)}%` }}
-                />
+            {/* Row 1: Live Status + Speed + ETA Pill */}
+            <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/20 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 shadow-lg">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-center shrink-0">
+                  {status === "completed" ? (
+                    <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
+                  ) : status === "receiving" ? (
+                    <Radio size={18} className="text-emerald-500 animate-pulse" />
+                  ) : (
+                    <Loader2 size={18} className="animate-spin" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold truncate">
+                    {meta?.fileName || "Connecting to sender..."}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400 truncate">
+                    {meta
+                      ? `${formatSize(receivedBytes)} / ${formatSize(meta.fileSize)}${
+                          status === "receiving" && speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""
+                        }${eta ? ` • ${eta}` : ""}`
+                      : "Establishing encrypted tunnel..."}
+                  </p>
+                </div>
               </div>
-              <p className="text-xs font-mono text-slate-600 dark:text-gray-400">
-                {status === "connecting" && "Establishing encrypted peer-to-peer tunnel..."}
-                {status === "receiving" && `${progress}% streamed directly (zero server storage)`}
-                {status === "completed" && "100% Complete — Download started!"}
-              </p>
+              {status === "completed" && downloadUrl && meta ? (
+                <button
+                  onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center gap-1.5 shrink-0 hover:opacity-90"
+                >
+                  <Download size={13} /> Save
+                </button>
+              ) : (
+                <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg glass-clear border border-slate-300/60 dark:border-white/15 shrink-0">
+                  {progress}%
+                </span>
+              )}
             </div>
 
-            {status === "completed" && downloadUrl && meta && (
-              <button
-                onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
-                className="w-full py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-2 hover:opacity-90"
-              >
-                <Download size={14} /> Download Again
-              </button>
-            )}
+            {/* Full Thermal Receipt */}
+            <ThermalReceipt
+              title="*** PADX BEAM ***"
+              subtitle={meta?.fileName || `CODE: ${id.toUpperCase()}`}
+              meta={
+                meta
+                  ? `${formatSize(meta.fileSize)} • CODE: ${id.toUpperCase()}`
+                  : `CODE: ${id.toUpperCase()}`
+              }
+              statusLabel="TUNNEL:"
+              statusValue={status.toUpperCase()}
+              qrValue={beamUrl || `https://padx.vercel.app/beam/${id.toUpperCase()}`}
+              qrSize={200}
+              scanInstruction="DIRECT WEBRTC P2P STREAM"
+              progress={{
+                percent: progress,
+                label:
+                  status === "connecting"
+                    ? "Establishing encrypted peer-to-peer tunnel..."
+                    : status === "receiving"
+                      ? `${progress}% streamed${speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}${eta ? ` • ${eta}` : ""}`
+                      : "100% Complete — Download started!",
+              }}
+            />
           </>
         )}
       </div>

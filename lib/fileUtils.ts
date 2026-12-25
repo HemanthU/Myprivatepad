@@ -34,6 +34,7 @@ export type FileMetadata = {
   tags?: string[];
   chunkCount?: number;
   deletedAt?: string | null;
+  expiresAt?: string | null;
 };
 
 /** Exponential-backoff retry helper for resilient chunk uploads & downloads */
@@ -170,6 +171,16 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Format estimated remaining transfer time from remaining bytes and MB/s speed */
+export function formatEta(remainingBytes: number, speedMBps: number): string {
+  if (remainingBytes <= 0 || speedMBps <= 0.01) return "";
+  const secs = Math.ceil(remainingBytes / (speedMBps * 1024 * 1024));
+  if (secs < 60) return `~${secs}s left`;
+  const mins = Math.floor(secs / 60);
+  const remSecs = secs % 60;
+  return `~${mins}m ${remSecs}s left`;
 }
 
 export function getFileCategory(type: string, fileName: string = ""): FileCategory {

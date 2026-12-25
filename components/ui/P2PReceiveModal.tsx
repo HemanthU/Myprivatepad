@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { formatSize, triggerBrowserDownload } from "@/lib/fileUtils";
+import { formatSize, formatEta, triggerBrowserDownload } from "@/lib/fileUtils";
 import {
   Radio,
   Download,
@@ -197,6 +197,8 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
 
   const progress =
     meta && meta.fileSize > 0 ? Math.min(100, Math.round((receivedBytes / meta.fileSize) * 100)) : 0;
+  const eta =
+    meta && status === "receiving" ? formatEta(meta.fileSize - receivedBytes, speedMBps) : "";
 
   return (
     <div
@@ -296,6 +298,7 @@ export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProp
                 <p className="text-xs font-mono text-slate-600 dark:text-gray-400 mt-1">
                   {formatSize(receivedBytes)} / {formatSize(meta.fileSize)}
                   {status === "receiving" && speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}
+                  {eta ? ` • ${eta}` : ""}
                 </p>
               )}
             </div>

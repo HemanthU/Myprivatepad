@@ -39,7 +39,15 @@ import {
   runPool,
 } from "@/lib/fileUtils";
 
-export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: boolean }) {
+export default function PadFiles({
+  slug,
+  isLocked,
+  onGlobalFileDrop,
+}: {
+  slug: string;
+  isLocked: boolean;
+  onGlobalFileDrop?: () => void;
+}) {
   const [files, setFiles] = useState<FileMetadata[]>([]);
   const [filesLoading, setFilesLoading] = useState(true);
   const [trashedFiles, setTrashedFiles] = useState<FileMetadata[]>([]);
@@ -50,6 +58,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [burnUploads, setBurnUploads] = useState(false);
   const [compressImages, setCompressImages] = useState(false);
   const [p2pMode, setP2pMode] = useState(false);
+  const [fileExpiry, setFileExpiry] = useState<"never" | "1h" | "24h" | "7d">("never");
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [recordingScreen, setRecordingScreen] = useState(false);
   const [showWebcam, setShowWebcam] = useState(false);
@@ -199,6 +208,10 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       const trashed: FileMetadata[] = [];
 
       for (const f of fetched) {
+        if (f.expiresAt && now > new Date(f.expiresAt).getTime()) {
+          permanentlyDeleteFile(f, true).catch(() => {});
+          continue;
+        }
         if (f.deletedAt) {
           const age = now - new Date(f.deletedAt).getTime();
           if (age > TRASH_RETENTION_MS) {
@@ -278,12 +291,38 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const onDrop = useCallback(
     (acceptedFiles: File[]) => {
       if (p2pMode && acceptedFiles.length > 0) {
-        startP2PBeam(acceptedFiles[0]);
-        if (acceptedFiles.length > 1) {
-          toast("P2P Mode beams 1 file at a time — beaming first file.", "info");
+        if (acceptedFiles.length === 1) {
+          startP2PBeam(acceptedFiles[0]);
+        } else {
+          toast(`Packaging ${acceptedFiles.length} files for P2P Beam...`, "info");
+          const zip = new JSZip();
+          acceptedFiles.forEach((f) => zip.file(f.name, f));
+          zip
+            .generateAsync({ type: "blob", compression: "STORE" })
+            .then((blob) => {
+              const bundleFile = new File([blob], `padx-beam-${acceptedFiles.length}-files.zip`, {
+                type: "application/zip",
+              });
+              startP2PBeam(bundleFile);
+            })
+            .catch(() => {
+              toast("Failed to package batch for P2P Beam.", "error");
+            });
         }
         return;
       }
+
+      const computeExpiresAt = (): string | null => {
+        if (fileExpiry === "never") return null;
+        const ms =
+          fileExpiry === "1h"
+            ? 3600 * 1000
+            : fileExpiry === "24h"
+              ? 24 * 3600 * 1000
+              : 7 * 24 * 3600 * 1000;
+        return new Date(Date.now() + ms).toISOString();
+      };
+      const expiresAt = computeExpiresAt();
 
       runPool(acceptedFiles, 3, async (rawFile) => {
         const file = compressImages ? await compressImageFile(rawFile) : rawFile;
@@ -319,6 +358,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               downloadUrl: dataUrl,
               isEncrypted: encryptUploads,
               isBurnAfterRead: burnUploads,
+              expiresAt,
               totalViews: 0,
               totalDownloads: 0,
             };
@@ -343,6 +383,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 downloadUrl: external.downloadUrl,
                 isEncrypted: encryptUploads,
                 isBurnAfterRead: burnUploads,
+                expiresAt,
                 totalViews: 0,
                 totalDownloads: 0,
               };
@@ -362,6 +403,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 downloadUrl: "",
                 isEncrypted: encryptUploads,
                 isBurnAfterRead: burnUploads,
+                expiresAt,
                 totalViews: 0,
                 totalDownloads: 0,
                 chunkCount: totalChunks,
@@ -395,7 +437,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         }
       });
     },
-    [slug, encryptUploads, burnUploads, compressImages, p2pMode, toast]
+    [slug, encryptUploads, burnUploads, compressImages, p2pMode, fileExpiry, toast]
   );
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({ onDrop, noClick: false });
@@ -423,6 +465,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       setWindowDragActive(false);
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
         e.preventDefault();
+        onGlobalFileDrop?.();
         onDrop(Array.from(e.dataTransfer.files));
       }
     };
@@ -1157,6 +1200,14 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               </span>
               {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-slate-700 dark:text-white shrink-0" /></span>}
               {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-500 dark:text-orange-400 shrink-0" /></span>}
+              {f.expiresAt && (
+                <span
+                  title={`Auto-expires ${formatDistanceToNow(new Date(f.expiresAt), { addSuffix: true })}`}
+                  className="inline-flex items-center gap-0.5 text-[9px] font-mono px-1.5 py-0.5 rounded glass-clear text-amber-600 dark:text-amber-400 border border-amber-500/20 shrink-0"
+                >
+                  <Clock size={9} /> {formatDistanceToNow(new Date(f.expiresAt))}
+                </span>
+              )}
               {f.chunkCount && <span className="text-[9px] text-slate-700 dark:text-white/80 font-mono px-1 py-0.2 rounded glass-clear shrink-0">{f.chunkCount}x</span>}
             </div>
             {!isCompact && f.tags && f.tags.length > 0 && (
@@ -1249,6 +1300,14 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             {getCategoryBadge(category)}
             {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-slate-800 dark:text-white" /></span>}
             {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-500 dark:text-orange-400" /></span>}
+            {f.expiresAt && (
+              <span
+                title={`Auto-expires ${formatDistanceToNow(new Date(f.expiresAt), { addSuffix: true })}`}
+                className="inline-flex items-center gap-0.5 text-[9px] font-mono px-1.5 py-0.5 rounded glass-clear text-amber-600 dark:text-amber-400 border border-amber-500/20"
+              >
+                <Clock size={9} /> {formatDistanceToNow(new Date(f.expiresAt))}
+              </span>
+            )}
             {f.chunkCount && <span className="text-[9px] text-slate-700 dark:text-white/80 font-mono px-1.5 py-0.5 rounded glass-clear">{f.chunkCount}x</span>}
             <button onClick={() => toggleFavorite(f)} className="p-1 hover:bg-slate-900/10 dark:hover:bg-white/10 rounded-lg transition-colors">
               <Star size={14} className={f.isFavorite ? "fill-yellow-400 text-yellow-500 dark:text-yellow-400" : "text-slate-400 dark:text-gray-400"} />
@@ -1423,6 +1482,25 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 <div className="w-3 h-3 rounded-full bg-white shadow-sm" />
               </div>
             </button>
+
+            <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-2xl glass-clear border border-slate-300/80 dark:border-white/10 text-xs font-semibold">
+              <Clock size={13} className={fileExpiry !== "never" ? "text-amber-500" : "text-slate-500 dark:text-gray-400"} />
+              <span className="text-[11px] text-slate-600 dark:text-gray-400 mr-0.5">Expiry:</span>
+              {(["never", "1h", "24h", "7d"] as const).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setFileExpiry(opt)}
+                  className={`px-2 py-0.5 rounded-xl text-[11px] font-bold transition-all ${
+                    fileExpiry === opt
+                      ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-sm"
+                      : "text-slate-600 dark:text-gray-400 hover:text-foreground"
+                  }`}
+                >
+                  {opt === "never" ? "Off" : opt}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Quick Capture & P2P Receive Bar */}
@@ -1582,6 +1660,41 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 >
                   {zipDownloading ? <Loader2 size={13} className="animate-spin" /> : <Archive size={13} />}
                   Download ZIP
+                </button>
+                <button
+                  disabled={selectedFileIds.length === 0}
+                  onClick={async () => {
+                    const targets = files.filter((f) => selectedFileIds.includes(f.fileId));
+                    if (targets.length === 0) return;
+                    if (targets.length === 1) {
+                      const url = await fetchFileBlob(targets[0]);
+                      const resp = await fetch(url);
+                      const blob = await resp.blob();
+                      startP2PBeam(
+                        new File([blob], targets[0].fileName, {
+                          type: targets[0].fileType || "application/octet-stream",
+                        })
+                      );
+                      return;
+                    }
+                    toast(`Preparing ${targets.length} files for P2P Beam...`, "info");
+                    const zip = new JSZip();
+                    await runPool(targets, 4, async (f) => {
+                      const url = await fetchFileBlob(f);
+                      const resp = await fetch(url);
+                      const blob = await resp.blob();
+                      zip.file(f.fileName, blob);
+                    });
+                    const zipBlob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+                    startP2PBeam(
+                      new File([zipBlob], `padx-beam-${targets.length}-files.zip`, {
+                        type: "application/zip",
+                      })
+                    );
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                >
+                  <Radio size={13} /> Beam P2P
                 </button>
                 <button
                   disabled={selectedFileIds.length === 0}

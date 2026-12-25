@@ -1091,7 +1091,13 @@ export default function NotePage() {
               ? 'lg:col-start-2 lg:row-start-1 opacity-100 z-10'
               : `col-start-1 row-start-1 ${activeTab === 'files' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'}`
           }`}>
-            <PadFiles slug={slug} isLocked={!!sessionStorage.getItem(`unlocked-${slug}`)} />
+            <PadFiles
+              slug={slug}
+              isLocked={!!sessionStorage.getItem(`unlocked-${slug}`)}
+              onGlobalFileDrop={() => {
+                if (activeTab === "notes") setActiveTab("files");
+              }}
+            />
           </div>
         </div>
       </main>
