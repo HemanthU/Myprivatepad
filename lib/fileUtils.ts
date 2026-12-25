@@ -342,15 +342,60 @@ export async function uploadToExternalStorage(
   }
 }
 
-/** Assemble a file from inline dataUrl, CDN URL, or Firestore chunks into a Blob + ObjectURL */
+/** Generic bounded-concurrency worker pool */
+export async function runPool<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const count = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        results[idx] = await worker(items[idx], idx);
+      }
+    })
+  );
+  return results;
+}
+
+/** Assemble a file from inline dataUrl, CDN URL (streamed progress), or Firestore chunks into a Blob + ObjectURL */
 export async function assembleFileBlob(
   file: FileMetadata,
   onProgress?: (p: number) => void
 ): Promise<{ blob: Blob; url: string }> {
   if (!file.chunkCount && file.downloadUrl) {
-    if (onProgress) onProgress(100);
     const resp = await fetch(file.downloadUrl);
+    if (!resp.ok) {
+      throw new Error(`Download failed (${resp.status})`);
+    }
+    const contentLength = Number(resp.headers.get("content-length") || file.fileSize || 0);
+    if (resp.body && contentLength > 0 && onProgress) {
+      const reader = resp.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let loaded = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          onProgress(Math.min(99, Math.round((loaded / contentLength) * 100)));
+        }
+      }
+      onProgress(100);
+      const blob = new Blob(chunks as BlobPart[], {
+        type: file.fileType || resp.headers.get("content-type") || "application/octet-stream",
+      });
+      const url = window.URL.createObjectURL(blob);
+      return { blob, url };
+    }
+
     const blob = await resp.blob();
+    if (onProgress) onProgress(100);
     const url = window.URL.createObjectURL(blob);
     return { blob, url };
   }
@@ -358,26 +403,20 @@ export async function assembleFileBlob(
   const chunkCount = file.chunkCount || 1;
   let completedCount = 0;
 
-  // Worker pool (concurrency 6) + automatic 3x retry per chunk
+  // High-speed worker pool (concurrency 10) + automatic 3x retry per chunk
   const indices = Array.from({ length: chunkCount }, (_, i) => i);
-  const chunkArrays: Uint8Array[] = new Array(chunkCount);
-  const concurrency = Math.min(6, chunkCount);
-
-  const workers = Array.from({ length: concurrency }, async () => {
-    while (indices.length > 0) {
-      const i = indices.shift()!;
-      const snap = await withRetry(() =>
-        getDoc(doc(db, "files", file.fileId, "chunks", i.toString()))
-      );
-      chunkArrays[i] = snap.exists()
-        ? base64ToUint8(snap.data().data as string)
-        : new Uint8Array(0);
-      completedCount++;
-      if (onProgress) onProgress(Math.round((completedCount / chunkCount) * 100));
-    }
+  const chunkArrays = await runPool(indices, 10, async (i) => {
+    const snap = await withRetry(() =>
+      getDoc(doc(db, "files", file.fileId, "chunks", i.toString()))
+    );
+    const bytes = snap.exists()
+      ? base64ToUint8(snap.data().data as string)
+      : new Uint8Array(0);
+    completedCount++;
+    if (onProgress) onProgress(Math.round((completedCount / chunkCount) * 100));
+    return bytes;
   });
 
-  await Promise.all(workers);
   const blob = new Blob(chunkArrays as BlobPart[], {
     type: file.fileType || "application/octet-stream",
   });

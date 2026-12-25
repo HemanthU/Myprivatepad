@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
+import { PageCardSkeleton } from "@/components/ui/Skeleton";
 
 export default function OneTimeUrlPage() {
   const params = useParams();
@@ -60,11 +61,7 @@ export default function OneTimeUrlPage() {
   }, [id]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
-        <p className="text-xl animate-pulse">Verifying secure link...</p>
-      </div>
-    );
+    return <PageCardSkeleton label="Verifying one-time secret link..." />;
   }
 
   if (error) {

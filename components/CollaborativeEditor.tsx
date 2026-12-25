@@ -13,6 +13,7 @@ import { useAppStore } from "@/lib/store";
 import { encryptText, decryptText, hashRoomName } from "@/lib/clientCrypto";
 import { defineMonacoThemes } from "@/lib/monacoThemes";
 import { CHUNK_SIZE, FileMetadata, uint8ToBase64, withRetry, compressImageFile } from "@/lib/fileUtils";
+import { EditorSkeleton } from "@/components/ui/Skeleton";
 
 const getRandomColor = () => {
   const colors = ["#ffffff", "#e2e8f0", "#cbd5e1", "#94a3b8", "#64748b"];
@@ -1147,6 +1148,7 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
           height="100%"
           language={mappedLanguage}
           theme={monacoTheme}
+          loading={<EditorSkeleton />}
           onMount={handleEditorDidMount}
           options={{
             readOnly: isBurned,

@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/useToast";
 import PromptModal from "@/components/ui/PromptModal";
 import { AudioPreviewPlayer, VideoPreviewPlayer } from "@/components/ui/MediaPreviewPlayer";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
+import { FileListSkeleton, FileGridSkeleton } from "@/components/ui/Skeleton";
 import Tesseract from "tesseract.js";
 import JSZip from "jszip";
 import {
@@ -34,6 +35,7 @@ import {
   withRetry,
   compressImageFile,
   uploadToExternalStorage,
+  runPool,
 } from "@/lib/fileUtils";
 
 export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: boolean }) {
@@ -281,7 +283,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         return;
       }
 
-      acceptedFiles.forEach(async (rawFile) => {
+      runPool(acceptedFiles, 3, async (rawFile) => {
         const file = compressImages ? await compressImageFile(rawFile) : rawFile;
 
         if (file.size > MAX_FILE_SIZE) {
@@ -344,7 +346,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               };
               await withRetry(() => setDoc(doc(db, "files", fileId), metadata));
             } else {
-              // Fallback: High-speed parallel chunked upload to Firestore with auto-retry (3x per chunk)
+              // Fallback: Streaming high-speed parallel chunked upload (10 workers, no upfront RAM spike)
               const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
               const metadata: FileMetadata = {
                 fileId,
@@ -363,35 +365,22 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                 chunkCount: totalChunks,
               };
 
-              const chunkPromises = Array.from({ length: totalChunks }, async (_, i) => {
-                const start = i * CHUNK_SIZE;
-                const end = Math.min(start + CHUNK_SIZE, file.size);
-                const chunkBlob = file.slice(start, end);
-                const arrayBuffer = await chunkBlob.arrayBuffer();
-                const chunkBase64 = uint8ToBase64(new Uint8Array(arrayBuffer));
-                return { index: i, base64: chunkBase64 };
-              });
-
-              const processedChunks = await Promise.all(chunkPromises);
-
               let completed = 0;
-              const concurrency = 6;
-              const queue = [...processedChunks];
-              const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-                while (queue.length > 0) {
-                  const chunk = queue.shift()!;
+              const chunkIndices = Array.from({ length: totalChunks }, (_, i) => i);
+              await Promise.all([
+                withRetry(() => setDoc(doc(db, "files", fileId), metadata)),
+                runPool(chunkIndices, 10, async (i) => {
+                  const start = i * CHUNK_SIZE;
+                  const end = Math.min(start + CHUNK_SIZE, file.size);
+                  const arrayBuffer = await file.slice(start, end).arrayBuffer();
+                  const chunkBase64 = uint8ToBase64(new Uint8Array(arrayBuffer));
                   await withRetry(() =>
-                    setDoc(doc(db, "files", fileId, "chunks", chunk.index.toString()), { data: chunk.base64 })
+                    setDoc(doc(db, "files", fileId, "chunks", i.toString()), { data: chunkBase64 })
                   );
                   completed++;
                   const progress = Math.min(95, Math.round((completed / totalChunks) * 95));
                   setUploadingFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, progress } : f)));
-                }
-              });
-
-              await Promise.all([
-                withRetry(() => setDoc(doc(db, "files", fileId), metadata)),
-                ...workers
+                }),
               ]);
             }
           }
@@ -780,12 +769,12 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     setZipDownloading(true);
     try {
       const zip = new JSZip();
-      for (const f of targetFiles) {
+      await runPool(targetFiles, 4, async (f) => {
         const url = await fetchFileBlob(f);
         const resp = await fetch(url);
         const blob = await resp.blob();
         zip.file(f.fileName, blob);
-      }
+      });
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const zipUrl = window.URL.createObjectURL(zipBlob);
       triggerBrowserDownload(zipUrl, `${slug}-files.zip`);
@@ -1669,22 +1658,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       {/* File Storage Display (Skeleton / List / Grid) */}
       <div className="w-full">
-        {filesLoading && (
-          <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/12 rounded-2xl overflow-hidden divide-y divide-slate-200 dark:divide-white/[0.06]">
-            {[1, 2, 3].map((n) => (
-              <div key={n} className="px-5 py-4 flex items-center justify-between gap-4 animate-pulse">
-                <div className="flex items-center gap-3 flex-1">
-                  <div className="w-9 h-9 rounded-xl bg-slate-300/60 dark:bg-white/10" />
-                  <div className="space-y-2 flex-1 max-w-xs">
-                    <div className="h-3.5 rounded-md bg-slate-300/60 dark:bg-white/10 w-3/4" />
-                    <div className="h-2.5 rounded-md bg-slate-300/40 dark:bg-white/5 w-1/2" />
-                  </div>
-                </div>
-                <div className="h-7 w-20 rounded-xl bg-slate-300/50 dark:bg-white/10" />
-              </div>
-            ))}
-          </div>
-        )}
+        {filesLoading && (viewMode === "list" ? <FileListSkeleton rows={4} /> : <FileGridSkeleton cards={6} />)}
 
         {!filesLoading && files.length > 0 && activeCategoryFiles.length > 0 && (
           viewMode === "list" ? (
@@ -1775,13 +1749,20 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                   <button onClick={() => handleDownload(previewFile)} className="px-6 py-2.5 bg-white hover:bg-gray-200 text-black font-bold text-xs rounded-xl shadow-lg shadow-white/10 transition-all">Download Encrypted File</button>
                 </div>
               ) : !previewBlobUrl ? (
-                <div className="flex flex-col items-center justify-center gap-4 p-8 w-full max-w-md animate-in fade-in duration-150">
-                  <div className="w-20 h-20 rounded-3xl glass-frosted border border-white/20 flex items-center justify-center shadow-2xl relative">
-                    <Loader2 size={36} className="text-white animate-spin" />
+                <div className="flex flex-col items-center justify-center gap-4 p-6 sm:p-8 w-full max-w-lg animate-in fade-in duration-150">
+                  <div className="w-full glass-frosted border border-white/15 rounded-3xl p-5 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl skeleton-shimmer shrink-0" />
+                      <div className="space-y-2 flex-1">
+                        <div className="h-3.5 rounded-md skeleton-shimmer w-2/3" />
+                        <div className="h-2.5 rounded-md skeleton-shimmer w-1/3" />
+                      </div>
+                    </div>
+                    <div className="h-44 rounded-2xl skeleton-shimmer w-full" />
                   </div>
                   <div className="text-center w-full">
                     <p className="font-bold text-base text-white mb-1">Loading Preview...</p>
-                    <p className="text-xs font-mono text-gray-400 mb-4">{previewFile.fileName} ({formatSize(previewFile.fileSize)})</p>
+                    <p className="text-xs font-mono text-gray-400 mb-3">{previewFile.fileName} ({formatSize(previewFile.fileSize)})</p>
                     <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden border border-white/15 mb-2">
                       <div className="bg-white h-full transition-all duration-150 rounded-full shadow-[0_0_12px_rgba(255,255,255,0.7)]" style={{ width: `${Math.max(10, previewProgress)}%` }} />
                     </div>
