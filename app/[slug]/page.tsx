@@ -34,6 +34,7 @@ export default function NotePage() {
   const [wordCount, setWordCount] = useState(0);
   const [charCount, setCharCount] = useState(0);
   const [activeUsers, setActiveUsers] = useState<any[]>([]);
+  const [isTypingActive, setIsTypingActive] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<"Synced" | "Saving..." | "Connecting..." | "Offline" | "Sync Error">("Connecting...");
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
@@ -999,33 +1000,57 @@ export default function NotePage() {
                 </button>
               </div>
 
-              {/* Right Controls: Live Word & Character Stats Pill + Zen Mode Toggle */}
+              {/* Right Controls: Live Typing Presence (3 cycling dots) above Word & Character Stats Pill + Zen Mode Toggle */}
               <div className="flex items-center gap-2">
-                <div
-                  className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-sm font-medium border shadow-sm backdrop-blur-md select-none transition-all ${
-                    editorTheme === 'light'
-                      ? 'bg-slate-100/90 text-slate-700 border-slate-300 shadow-[0_2px_8px_rgba(0,0,0,0.04)]'
-                      : 'glass-clear text-gray-300 border-white/15 shadow-[0_4px_16px_rgba(0,0,0,0.3)]'
-                  }`}
-                  title="Live Document Statistics"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                      {wordCount.toLocaleString()}
+                <div className="flex flex-col items-end gap-1">
+                  <div
+                    className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold border select-none transition-all ${
+                      editorTheme === 'light'
+                        ? 'bg-slate-100/80 text-slate-600 border-slate-300/80'
+                        : 'glass-clear text-gray-300 border-white/15'
+                    }`}
+                    title={isTypingActive ? "Typing live..." : `${Math.max(1, activeUsers.length)} active`}
+                  >
+                    <span>
+                      {isTypingActive || connectionStatus === "Saving..."
+                        ? "Typing"
+                        : activeUsers.length > 1
+                          ? `${activeUsers.length} live`
+                          : "Live"}
                     </span>
-                    <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
-                      {wordCount === 1 ? 'word' : 'words'}
+                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                      <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-1" />
+                      <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-2" />
+                      <span className="w-1 h-1 rounded-full bg-emerald-500 typing-dot-3" />
                     </span>
-                  </span>
-                  <span className={`w-1 h-1 rounded-full ${editorTheme === 'light' ? 'bg-slate-300' : 'bg-white/25'}`} />
-                  <span className="flex items-center gap-1.5">
-                    <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                      {charCount.toLocaleString()}
+                  </div>
+
+                  <div
+                    className={`flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-sm font-medium border shadow-sm backdrop-blur-md select-none transition-all ${
+                      editorTheme === 'light'
+                        ? 'bg-slate-100/90 text-slate-700 border-slate-300 shadow-[0_2px_8px_rgba(0,0,0,0.04)]'
+                        : 'glass-clear text-gray-300 border-white/15 shadow-[0_4px_16px_rgba(0,0,0,0.3)]'
+                    }`}
+                    title="Live Document Statistics"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                        {wordCount.toLocaleString()}
+                      </span>
+                      <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
+                        {wordCount === 1 ? 'word' : 'words'}
+                      </span>
                     </span>
-                    <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
-                      {charCount === 1 ? 'char' : 'chars'}
+                    <span className={`w-1 h-1 rounded-full ${editorTheme === 'light' ? 'bg-slate-300' : 'bg-white/25'}`} />
+                    <span className="flex items-center gap-1.5">
+                      <span className={`font-semibold ${editorTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                        {charCount.toLocaleString()}
+                      </span>
+                      <span className={`text-xs ${editorTheme === 'light' ? 'text-slate-500' : 'text-gray-400'}`}>
+                        {charCount === 1 ? 'char' : 'chars'}
+                      </span>
                     </span>
-                  </span>
+                  </div>
                 </div>
 
                 <button
@@ -1057,6 +1082,7 @@ export default function NotePage() {
                   setLocalText(text);
                 }}
                 onUsersChange={setActiveUsers}
+                onTypingChange={setIsTypingActive}
                 onStatusChange={setConnectionStatus}
               />
             </div>

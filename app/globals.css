@@ -552,6 +552,17 @@ html.has-wallpaper:not(.dark):not([data-theme="dark"]):not([data-theme="amoled"]
   background-color: rgba(248, 250, 252, 0.80) !important;
 }
 
+/* Sequential 1-2-3 typing dots animation */
+@keyframes dotCycle123 {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  25% { opacity: 1; transform: scale(1.25); }
+  55% { opacity: 0.25; transform: scale(0.8); }
+}
+
+.typing-dot-1 { animation: dotCycle123 1.2s ease-in-out infinite 0s; }
+.typing-dot-2 { animation: dotCycle123 1.2s ease-in-out infinite 0.3s; }
+.typing-dot-3 { animation: dotCycle123 1.2s ease-in-out infinite 0.6s; }
+
 /* Smooth glassmorphic skeleton shimmer */
 @keyframes skeletonShimmer {
   0% {

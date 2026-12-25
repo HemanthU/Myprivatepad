@@ -59,6 +59,7 @@ export interface CollaborativeEditorProps {
   customization?: any;
   onStatsChange: (words: number, chars: number, text: string) => void;
   onUsersChange?: (users: any[]) => void;
+  onTypingChange?: (isTyping: boolean) => void;
   onStatusChange?: (status: "Synced" | "Saving..." | "Connecting..." | "Offline" | "Sync Error") => void;
 }
 
@@ -82,6 +83,7 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
     customization,
     onStatsChange,
     onUsersChange,
+    onTypingChange,
     onStatusChange
   },
   ref
@@ -619,16 +621,28 @@ const CollaborativeEditor = forwardRef<CollaborativeEditorHandle, CollaborativeE
       });
 
       webrtcProvider.awareness.on('change', () => {
-        if (onUsersChange && webrtcProvider && isMounted) {
-          const states = Array.from(webrtcProvider.awareness.getStates().values());
-          const activeUsers = states.map((s) => s.user).filter(Boolean);
-          onUsersChange(activeUsers);
+        if (webrtcProvider && isMounted) {
+          const states = Array.from(webrtcProvider.awareness.getStates().entries());
+          const activeUsers = states.map(([, s]) => s.user).filter(Boolean);
+          onUsersChange?.(activeUsers);
+          const anyTyping = states.some(([, s]) => Boolean(s.typing));
+          onTypingChange?.(anyTyping);
         }
       });
 
       if (isMounted) setProvider(webrtcProvider);
 
       const ytext = ydoc.getText("monaco");
+      let typingTimeout: ReturnType<typeof setTimeout> | null = null;
+      const onLocalType = (event: Y.YTextEvent) => {
+        if (!event.transaction.local || !isMounted || !webrtcProvider) return;
+        webrtcProvider.awareness.setLocalStateField('typing', true);
+        if (typingTimeout) clearTimeout(typingTimeout);
+        typingTimeout = setTimeout(() => {
+          if (isMounted && webrtcProvider) webrtcProvider.awareness.setLocalStateField('typing', false);
+        }, 1800);
+      };
+      ytext.observe(onLocalType);
 
       if (!initRef.current) {
         if (initialText) {

@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio, Mic, Monitor, Camera, Square as StopIcon, Pencil } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio, Mic, Monitor, Camera, Square as StopIcon, Pencil, Minimize2, Play, Pause, FolderInput } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
@@ -82,6 +82,9 @@ export default function PadFiles({
   const [tableRows, setTableRows] = useState<string[][] | null>(null);
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
   const [previewProgress, setPreviewProgress] = useState(0);
+  const [miniPlayer, setMiniPlayer] = useState<{ file: FileMetadata; url: string } | null>(null);
+  const [miniPlaying, setMiniPlaying] = useState(true);
+  const miniAudioRef = useRef<HTMLAudioElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const prefsLoadedRef = useRef(false);
 
@@ -877,6 +880,52 @@ export default function PadFiles({
     setSelectedFileIds([]);
     setSelectionMode(false);
     toast(`Moved ${toDelete.length} file(s) to Recently Deleted (24h).`, "success");
+  };
+
+  const handleTransferToPad = async (mode: "move" | "copy") => {
+    if (selectedFileIds.length === 0) return;
+    const rawTarget = await prompt({
+      title: mode === "move" ? "Move Files to Pad" : "Copy Files to Pad",
+      placeholder: "Enter target pad slug (e.g. notes2)",
+    });
+    if (!rawTarget) return;
+    const targetSlug = rawTarget.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "");
+    if (!targetSlug || targetSlug === slug) {
+      toast("Please enter a different valid pad slug.", "error");
+      return;
+    }
+
+    const targets = files.filter((f) => selectedFileIds.includes(f.fileId));
+    try {
+      await runPool(targets, 4, async (f) => {
+        if (mode === "move") {
+          await setDoc(doc(db, "files", f.fileId), { padId: targetSlug }, { merge: true });
+        } else {
+          const newId = Math.random().toString(36).substring(2, 15);
+          const { fileId: _oldId, ...rest } = f;
+          await setDoc(doc(db, "files", newId), {
+            ...rest,
+            fileId: newId,
+            padId: targetSlug,
+            uploadedAt: new Date().toISOString(),
+          });
+          if (f.chunkCount) {
+            const indices = Array.from({ length: f.chunkCount }, (_, i) => i);
+            await runPool(indices, 8, async (idx) => {
+              const snap = await getDoc(doc(db, "files", f.fileId, "chunks", idx.toString()));
+              if (snap.exists()) {
+                await setDoc(doc(db, "files", newId, "chunks", idx.toString()), snap.data());
+              }
+            });
+          }
+        }
+      });
+      setSelectedFileIds([]);
+      setSelectionMode(false);
+      toast(`${mode === "move" ? "Moved" : "Copied"} ${targets.length} file(s) to #${targetSlug}!`, "success");
+    } catch (e: any) {
+      toast("Transfer failed: " + (e?.message || "Try again"), "error");
+    }
   };
 
   const toggleFileSelection = (fileId: string) => {
@@ -1796,6 +1845,22 @@ export default function PadFiles({
                 </button>
                 <button
                   disabled={selectedFileIds.length === 0}
+                  onClick={() => handleTransferToPad("copy")}
+                  className="px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 text-foreground text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                  title="Copy selected files to another #pad"
+                >
+                  <FolderInput size={13} /> Copy to #pad
+                </button>
+                <button
+                  disabled={selectedFileIds.length === 0}
+                  onClick={() => handleTransferToPad("move")}
+                  className="px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 text-foreground text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
+                  title="Move selected files to another #pad"
+                >
+                  <FolderInput size={13} /> Move to #pad
+                </button>
+                <button
+                  disabled={selectedFileIds.length === 0}
                   onClick={handleBulkDelete}
                   className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-600 dark:text-red-400 border border-red-500/25 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-all"
                 >
@@ -1934,6 +1999,19 @@ export default function PadFiles({
                 </div>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+                {previewCategory === "audio" && previewBlobUrl && (
+                  <button
+                    onClick={() => {
+                      setMiniPlayer({ file: previewFile, url: previewBlobUrl });
+                      setMiniPlaying(true);
+                      handleClosePreview();
+                    }}
+                    className="px-3 py-1.5 glass-clear hover:glass-frosted text-white border border-white/15 rounded-xl transition-all flex items-center gap-1.5 text-xs font-semibold shrink-0"
+                    title="Minimize to Floating Mini Player (keep playing in Notes)"
+                  >
+                    <Minimize2 size={13} /> <span className="hidden sm:inline">Mini Player</span>
+                  </button>
+                )}
                 {/* Smart Share Modal */}
                 <button onClick={() => openShareModal([previewFile])} className="px-3 py-1.5 glass-clear hover:glass-frosted text-white border border-white/15 rounded-xl transition-all flex items-center gap-1.5 text-xs font-semibold shrink-0">
                   <Share2 size={13} /> <span className="hidden sm:inline">Share</span>
@@ -2652,6 +2730,49 @@ export default function PadFiles({
           toast(`Saving "${file.name}" to #${slug}...`, "info");
         }}
       />
+
+      {/* Floating Mini Audio Player (persists across Notes & Files) */}
+      {miniPlayer && (
+        <div className="fixed bottom-20 sm:bottom-6 right-4 z-[95] w-72 sm:w-80 glass-frosted border border-slate-300 dark:border-white/25 rounded-2xl p-3 shadow-2xl flex items-center gap-3 animate-in slide-in-from-bottom-4 duration-200">
+          <audio
+            ref={miniAudioRef}
+            src={miniPlayer.url}
+            autoPlay
+            onPlay={() => setMiniPlaying(true)}
+            onPause={() => setMiniPlaying(false)}
+            onEnded={() => setMiniPlaying(false)}
+            className="hidden"
+          />
+          <button
+            onClick={() => {
+              const el = miniAudioRef.current;
+              if (!el) return;
+              if (el.paused) el.play().catch(() => {});
+              else el.pause();
+            }}
+            className="w-9 h-9 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0 shadow-md hover:opacity-90"
+            title={miniPlaying ? "Pause" : "Play"}
+          >
+            {miniPlaying ? <Pause size={15} /> : <Play size={15} />}
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-foreground truncate">{miniPlayer.file.fileName}</p>
+            <p className="text-[10px] font-mono text-slate-500 dark:text-gray-400">
+              {miniPlaying ? "Playing in background" : "Paused"}
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              miniAudioRef.current?.pause();
+              setMiniPlayer(null);
+            }}
+            className="p-1.5 rounded-lg glass-clear hover:glass-frosted text-slate-500 hover:text-foreground shrink-0"
+            title="Close Mini Player"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Live Camera Capture Modal */}
       {showWebcam && (

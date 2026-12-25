@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { formatSize, formatEta, hashPasscode, triggerBrowserDownload } from "@/lib/fileUtils";
+import QrScannerModal from "./QrScannerModal";
 import {
   Radio,
   Download,
@@ -16,6 +17,7 @@ import {
   ArrowLeft,
   Lock,
   UploadCloud,
+  QrCode,
 } from "lucide-react";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -43,6 +45,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
   const [speedMBps, setSpeedMBps] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [savedToPad, setSavedToPad] = useState(false);
+  const [showQrScanner, setShowQrScanner] = useState(false);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const receivedBlobRef = useRef<Blob | null>(null);
@@ -292,15 +295,25 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
                 Stream any file directly from the sender without leaving your pad.
               </p>
             </div>
-            <input
-              type="text"
-              value={codeInput}
-              onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
-              placeholder="e.g. K9M2X4"
-              maxLength={12}
-              autoFocus
-              className="w-full px-4 py-3 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 focus:border-slate-500 dark:focus:border-white/50 outline-none text-center font-mono text-xl font-extrabold tracking-[0.25em] uppercase text-slate-900 dark:text-white"
-            />
+            <div className="w-full relative">
+              <input
+                type="text"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                placeholder="e.g. K9M2X4"
+                maxLength={12}
+                autoFocus
+                className="w-full px-4 py-3 pr-12 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 focus:border-slate-500 dark:focus:border-white/50 outline-none text-center font-mono text-xl font-extrabold tracking-[0.25em] uppercase text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => setShowQrScanner(true)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-slate-600 dark:text-gray-300"
+                title="Scan Beam QR Code"
+              >
+                <QrCode size={15} />
+              </button>
+            </div>
             <button
               type="submit"
               disabled={!codeInput.trim()}
@@ -429,6 +442,20 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
           </div>
         )}
       </div>
+
+      <QrScannerModal
+        isOpen={showQrScanner}
+        onClose={() => setShowQrScanner(false)}
+        onScan={(decoded) => {
+          setShowQrScanner(false);
+          const match = decoded.match(/\/beam\/([A-Za-z0-9]+)/);
+          const extracted = (match ? match[1] : decoded.trim()).toUpperCase();
+          if (extracted) {
+            setCodeInput(extracted);
+            startReceive(extracted);
+          }
+        }}
+      />
     </div>
   );
 }

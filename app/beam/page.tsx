@@ -6,6 +6,7 @@ import { doc, setDoc, onSnapshot, collection, addDoc, deleteDoc } from "firebase
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
+import QrScannerModal from "@/components/ui/QrScannerModal";
 import { formatSize, hashPasscode } from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
 import JSZip from "jszip";
@@ -20,6 +21,7 @@ import {
   Copy,
   X,
   Lock,
+  QrCode,
 } from "lucide-react";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -35,6 +37,7 @@ export default function BeamHubPage() {
   const [mode, setMode] = useState<"receive" | "send">("receive");
   const [code, setCode] = useState("");
   const [beamPin, setBeamPin] = useState("");
+  const [showQrScanner, setShowQrScanner] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Sender WebRTC P2P Beam state
@@ -350,16 +353,26 @@ export default function BeamHubPage() {
                     placeholder="K9M2X4"
                     maxLength={12}
                     autoFocus
-                    className="w-full px-4 py-3.5 pr-12 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 focus:border-slate-500 dark:focus:border-white/50 outline-none text-center font-mono text-2xl font-black tracking-[0.28em] uppercase"
+                    className="w-full px-4 py-3.5 pr-24 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 focus:border-slate-500 dark:focus:border-white/50 outline-none text-center font-mono text-2xl font-black tracking-[0.28em] uppercase"
                   />
-                  <button
-                    type="button"
-                    onClick={handlePasteCode}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-slate-600 dark:text-gray-300"
-                    title="Paste Code"
-                  >
-                    <Clipboard size={15} />
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowQrScanner(true)}
+                      className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-slate-600 dark:text-gray-300"
+                      title="Scan QR Code"
+                    >
+                      <QrCode size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePasteCode}
+                      className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-slate-600 dark:text-gray-300"
+                      title="Paste Code"
+                    >
+                      <Clipboard size={15} />
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -438,6 +451,17 @@ export default function BeamHubPage() {
           </div>
         )}
       </div>
+
+      <QrScannerModal
+        isOpen={showQrScanner}
+        onClose={() => setShowQrScanner(false)}
+        onScan={(decoded) => {
+          setShowQrScanner(false);
+          const match = decoded.match(/\/beam\/([A-Za-z0-9]+)/);
+          const extracted = (match ? match[1] : decoded.trim()).toUpperCase();
+          if (extracted) router.push(`/beam/${extracted}`);
+        }}
+      />
     </div>
   );
 }

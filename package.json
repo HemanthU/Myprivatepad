@@ -24,6 +24,7 @@
     "framer-motion": "^12.42.2",
     "html2pdf.js": "^0.14.0",
     "jose": "^6.2.10",
+    "jsqr": "^1.4.0",
     "jszip": "^3.10.2",
     "lucide-react": "^1.17.0",
     "monaco-editor": "^0.45.0",
