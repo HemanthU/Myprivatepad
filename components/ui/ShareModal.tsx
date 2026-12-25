@@ -148,7 +148,7 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
             {/* Scan Instruction */}
             <div className="w-full text-center border-t border-dashed border-slate-300 pt-2">
               <p className="text-[11px] font-extrabold tracking-wider uppercase text-slate-800">POINT CAMERA TO OPEN</p>
-              <p className="text-[9px] text-slate-400 mt-0.5">ENCRYPTED VIA WEBRTC</p>
+              <p className="text-[10px] font-bold tracking-widest text-slate-500 mt-0.5">HEMU</p>
             </div>
 
             {/* Simulated Thermal Barcode */}
