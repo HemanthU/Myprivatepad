@@ -1240,7 +1240,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       {/* Full-Window Drag-and-Drop Overlay */}
       {windowDragActive && (
         <div className="fixed inset-0 z-[150] bg-slate-900/40 dark:bg-black/75 backdrop-blur-xl flex items-center justify-center p-6 pointer-events-none animate-in fade-in duration-150">
-          <div className="max-w-md w-full rounded-3xl border-2 border-dashed border-slate-900/60 dark:border-white/60 bg-white/90 dark:bg-[#0b101b]/90 p-10 text-center shadow-2xl flex flex-col items-center gap-3">
+          <div className="max-w-md w-full rounded-3xl border-2 border-dashed border-slate-900/60 dark:border-white/60 glass-frosted p-10 text-center shadow-2xl flex flex-col items-center gap-3">
             <div className="p-4 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black shadow-lg">
               <UploadCloud size={36} />
             </div>
@@ -1780,32 +1780,49 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
                       </div>
                     </div>
 
-                    {/* Active Slide Presentation Canvas */}
-                    <div className="flex-1 w-full my-4 rounded-3xl glass-frosted border border-white/15 shadow-2xl p-6 sm:p-10 flex flex-col justify-start overflow-y-auto relative animate-in fade-in duration-150">
-                      <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10 shrink-0">
-                        <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-snug">
-                          {pptxSlides[currentSlideIndex].title}
-                        </h2>
-                        <span className="text-xs font-mono text-gray-500 font-bold shrink-0 ml-3">
-                          #{pptxSlides[currentSlideIndex].slideNumber}
-                        </span>
-                      </div>
+                    {/* Active 16:9 Slide Page Canvas */}
+                    <div className="flex-1 w-full my-4 flex items-center justify-center overflow-hidden">
+                      <div className="w-full max-h-full aspect-[16/9] rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl p-6 sm:p-10 flex flex-col justify-start overflow-y-auto relative animate-in fade-in duration-150">
+                        <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-200 shrink-0">
+                          <h2 className="text-lg sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug">
+                            {pptxSlides[currentSlideIndex].title}
+                          </h2>
+                          <span className="text-xs font-mono text-slate-400 font-bold shrink-0 ml-3">
+                            {pptxSlides[currentSlideIndex].slideNumber} / {pptxSlides.length}
+                          </span>
+                        </div>
 
-                      {pptxSlides[currentSlideIndex].paragraphs.length > 0 ? (
-                        <div className="space-y-3.5 mt-2 flex-1">
-                          {pptxSlides[currentSlideIndex].paragraphs.map((p, pIdx) => (
-                            <div key={pIdx} className="flex items-start gap-3 text-sm sm:text-base text-gray-200 leading-relaxed">
-                              <span className="w-2 h-2 rounded-full bg-amber-400 mt-2 shrink-0 shadow-[0_0_8px_rgba(251,191,36,0.6)]" />
-                              <span>{p}</span>
+                        <div className={`flex-1 grid gap-5 ${pptxSlides[currentSlideIndex].images && pptxSlides[currentSlideIndex].images!.length > 0 ? "grid-cols-1 md:grid-cols-2 items-start" : "grid-cols-1"}`}>
+                          {pptxSlides[currentSlideIndex].paragraphs.length > 0 ? (
+                            <div className="space-y-3 mt-1">
+                              {pptxSlides[currentSlideIndex].paragraphs.map((p, pIdx) => (
+                                <div key={pIdx} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-slate-900 mt-2 shrink-0" />
+                                  <span>{p}</span>
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          ) : !(pptxSlides[currentSlideIndex].images && pptxSlides[currentSlideIndex].images!.length > 0) ? (
+                            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 text-xs gap-2 py-8">
+                              <FileText size={32} className="opacity-40" />
+                              <p>(Title / Visual Slide)</p>
+                            </div>
+                          ) : null}
+
+                          {pptxSlides[currentSlideIndex].images && pptxSlides[currentSlideIndex].images!.length > 0 && (
+                            <div className="grid grid-cols-1 gap-3">
+                              {pptxSlides[currentSlideIndex].images!.map((imgSrc, imgIdx) => (
+                                <img
+                                  key={imgIdx}
+                                  src={imgSrc}
+                                  alt={`Slide ${currentSlideIndex + 1} visual ${imgIdx + 1}`}
+                                  className="w-full max-h-52 object-contain rounded-xl border border-slate-200 bg-slate-50"
+                                />
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      ) : (
-                        <div className="flex-1 flex flex-col items-center justify-center text-gray-400 text-xs gap-2 py-8">
-                          <FileText size={32} className="opacity-40" />
-                          <p>(Visual or title slide)</p>
-                        </div>
-                      )}
+                      </div>
                     </div>
 
                     {/* Slide Dots / Quick Jump Strip */}
@@ -1961,7 +1978,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       {/* Smart Share Modal */}
       {shareTarget && (
         <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95 duration-150">
+          <div className="w-full max-w-md glass-frosted rounded-3xl p-6 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl glass-clear border border-slate-300/70 dark:border-white/15">
@@ -2125,7 +2142,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       {/* Active Links & Revoke Manager Modal */}
       {showLinksManager && (
         <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
             <div className="p-5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Link2 size={18} className="text-slate-900 dark:text-white" />
@@ -2244,7 +2261,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       {/* Recently Deleted Bin (24h per pad) */}
       {showTrashBin && (
         <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+          <div className="w-full max-w-2xl max-h-[85vh] glass-frosted rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
             <div className="p-5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Trash size={18} className="text-slate-900 dark:text-white" />
@@ -2323,7 +2340,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       {/* P2P Direct File Beam Modal (Unlimited File Size) */}
       {beamSession && (
         <div className="fixed inset-0 z-[115] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300 dark:border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 animate-in zoom-in-95 duration-150">
+          <div className="w-full max-w-md glass-frosted rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 animate-in zoom-in-95 duration-150">
             <div className="w-full flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
                 <Radio size={12} className={beamSession.status === "streaming" ? "animate-pulse" : ""} /> P2P Direct Beam

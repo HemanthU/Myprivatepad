@@ -41,7 +41,7 @@ export default function PromptModal({ isOpen, config, onClose }: PromptModalProp
 
   return (
     <div className="fixed inset-0 z-[250] flex items-center justify-center bg-black/50 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-3xl border border-white/80 dark:border-white/10 w-full max-w-md rounded-[2rem] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.2)] dark:shadow-[0_32px_64px_-16px_rgba(0,0,0,0.6)] p-8 animate-in zoom-in-95 slide-in-from-bottom-4 duration-500 ease-out relative overflow-hidden">
+      <div className="glass-frosted w-full max-w-md rounded-[2rem] p-8 animate-in zoom-in-95 slide-in-from-bottom-4 duration-300 ease-out relative overflow-hidden">
         
         {/* Decorative ambient light */}
         <div className="absolute top-0 left-0 w-full h-1/2 bg-gradient-to-b from-white/10 to-transparent pointer-events-none" />

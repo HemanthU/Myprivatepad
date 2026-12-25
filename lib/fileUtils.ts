@@ -129,6 +129,7 @@ export type PptxSlide = {
   slideNumber: number;
   title: string;
   paragraphs: string[];
+  images?: string[];
 };
 
 export type FileCategory =
@@ -426,10 +427,42 @@ export async function parsePptxSlides(blobUrl: string): Promise<PptxSlide[] | nu
       const title = paragraphs.length > 0 ? paragraphs[0] : `Slide ${i + 1}`;
       const content = paragraphs.length > 1 ? paragraphs.slice(1) : [];
 
+      // Extract embedded slide images via slideN.xml.rels
+      const images: string[] = [];
+      try {
+        const slideFileName = slideFileNames[i].split("/").pop();
+        const relsPath = `ppt/slides/_rels/${slideFileName}.rels`;
+        const relsFile = zip.files[relsPath];
+        if (relsFile) {
+          const relsXml = await relsFile.async("text");
+          const relsDoc = parser.parseFromString(relsXml, "text/xml");
+          const relNodes = Array.from(relsDoc.getElementsByTagName("Relationship"));
+          for (const rel of relNodes) {
+            if (images.length >= 4) break;
+            const target = rel.getAttribute("Target") || "";
+            if (/\.(png|jpe?g|gif|webp|svg)$/i.test(target)) {
+              const normalized = target.startsWith("../")
+                ? `ppt/${target.replace(/^(\.\.\/)+/, "")}`
+                : target.startsWith("ppt/")
+                ? target
+                : `ppt/slides/${target}`;
+              const mediaFile = zip.files[normalized];
+              if (mediaFile) {
+                const b64 = await mediaFile.async("base64");
+                const ext = normalized.split(".").pop()?.toLowerCase() || "png";
+                const mime = ext === "jpg" ? "jpeg" : ext === "svg" ? "svg+xml" : ext;
+                images.push(`data:image/${mime};base64,${b64}`);
+              }
+            }
+          }
+        }
+      } catch {}
+
       parsedSlides.push({
         slideNumber: i + 1,
         title,
         paragraphs: content,
+        images,
       });
     }
 

@@ -618,17 +618,38 @@ export default function SharedFilePage() {
                   </button>
                 </div>
               </div>
-              <div className="flex-1 my-4 rounded-3xl glass-frosted border border-white/15 p-6 sm:p-10 overflow-y-auto">
-                <h2 className="text-xl sm:text-2xl font-extrabold text-white mb-4 pb-3 border-b border-white/10">
-                  {pptxSlides[currentSlideIndex].title}
-                </h2>
-                <div className="space-y-3">
-                  {pptxSlides[currentSlideIndex].paragraphs.map((p, idx) => (
-                    <div key={idx} className="flex items-start gap-3 text-sm sm:text-base text-gray-200">
-                      <span className="w-2 h-2 rounded-full bg-white mt-2 shrink-0" />
-                      <span>{p}</span>
+              <div className="flex-1 my-4 flex items-center justify-center overflow-hidden">
+                <div className="w-full max-h-full aspect-[16/9] rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl p-6 sm:p-10 overflow-y-auto flex flex-col">
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-200 shrink-0">
+                    <h2 className="text-lg sm:text-2xl font-extrabold text-slate-900">
+                      {pptxSlides[currentSlideIndex].title}
+                    </h2>
+                    <span className="text-xs font-mono text-slate-400 font-bold">
+                      {pptxSlides[currentSlideIndex].slideNumber} / {pptxSlides.length}
+                    </span>
+                  </div>
+                  <div className={`flex-1 grid gap-5 ${pptxSlides[currentSlideIndex].images && pptxSlides[currentSlideIndex].images!.length > 0 ? "grid-cols-1 md:grid-cols-2 items-start" : "grid-cols-1"}`}>
+                    <div className="space-y-3">
+                      {pptxSlides[currentSlideIndex].paragraphs.map((p, idx) => (
+                        <div key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-700">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-900 mt-2 shrink-0" />
+                          <span>{p}</span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                    {pptxSlides[currentSlideIndex].images && pptxSlides[currentSlideIndex].images!.length > 0 && (
+                      <div className="grid grid-cols-1 gap-3">
+                        {pptxSlides[currentSlideIndex].images!.map((imgSrc, imgIdx) => (
+                          <img
+                            key={imgIdx}
+                            src={imgSrc}
+                            alt={`Slide ${currentSlideIndex + 1} visual ${imgIdx + 1}`}
+                            className="w-full max-h-52 object-contain rounded-xl border border-slate-200 bg-slate-50"
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

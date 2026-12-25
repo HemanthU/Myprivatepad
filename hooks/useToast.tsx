@@ -57,7 +57,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             onClick={() => dismiss(t.id)}
-            className="relative overflow-hidden cursor-pointer flex items-center gap-3 glass-frosted bg-white/95 dark:bg-[#0b101b]/95 border border-slate-300/80 dark:border-white/20 shadow-2xl rounded-2xl px-4.5 py-3.5 min-w-[240px] animate-in slide-in-from-right-8 fade-in duration-200 pointer-events-auto"
+            className="relative overflow-hidden cursor-pointer flex items-center gap-3 glass-frosted shadow-2xl rounded-2xl px-4.5 py-3.5 min-w-[240px] animate-in slide-in-from-right-8 fade-in duration-200 pointer-events-auto"
           >
             {t.type === "success" && <CheckCircle2 className="text-emerald-600 dark:text-emerald-400 shrink-0" size={18} />}
             {t.type === "error" && <XCircle className="text-red-600 dark:text-red-400 shrink-0" size={18} />}

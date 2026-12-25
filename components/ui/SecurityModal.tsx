@@ -96,17 +96,17 @@ export default function SecurityModal({ slug, isOpen, onClose }: { slug: string,
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md">
       <PromptModal isOpen={promptOpen} config={config} onClose={handleClose} />
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
-        <div className="p-6 border-b border-slate-200 dark:border-white/10 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
+      <div className="glass-frosted rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl text-foreground">
+        <div className="p-6 border-b border-slate-200 dark:border-white/10 flex justify-between items-center glass-clear">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-white/10 text-white rounded-xl">
+            <div className="p-2 glass-clear text-foreground rounded-xl">
               <Shield size={24} />
             </div>
             <h2 className="text-xl font-bold">Advanced Security</h2>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors">
+          <button onClick={onClose} className="p-2 hover:bg-black/10 dark:hover:bg-white/10 rounded-full transition-colors">
             <X size={20} />
           </button>
         </div>
@@ -118,7 +118,7 @@ export default function SecurityModal({ slug, isOpen, onClose }: { slug: string,
             
             <div className="grid gap-4">
               {/* Password Lock */}
-              <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-white/5">
+              <div className="flex items-center justify-between p-4 glass-clear rounded-2xl">
                 <div className="flex items-center gap-4">
                   <Lock size={20} className={settings.locked ? "text-white" : "text-slate-400"} />
                   <div>
