@@ -68,7 +68,10 @@ export default function NotePage() {
   useEffect(() => {
     const unsub = onSnapshot(doc(db, "padSettings", slug), (snap) => {
       if (snap.exists()) {
-        setSettingsData(snap.data());
+        const d = snap.data();
+        setSettingsData(d);
+        setIsReadOnly(!!d.readOnly);
+        setDeleteAtDate(d.selfDelete && d.deleteAt ? d.deleteAt : null);
       }
     });
     return () => unsub();
@@ -83,6 +86,9 @@ export default function NotePage() {
   const [showPalette, setShowPalette] = useState(false);
   const [distractionFree, setDistractionFree] = useState(false);
   const [activeTab, setActiveTab] = useState<"notes" | "files" | "split">("notes");
+  const [lastSingleTab, setLastSingleTab] = useState<"notes" | "files">("notes");
+  const [codeOutput, setCodeOutput] = useState<{ text: string; error?: boolean } | null>(null);
+  const [runningCode, setRunningCode] = useState(false);
   const prefsLoadedRef = useRef(false);
 
   // Restore saved view & syntax preferences
@@ -92,6 +98,10 @@ export default function NotePage() {
       if (savedView === "notes" || savedView === "files" || savedView === "split") {
         setActiveTab(savedView);
       }
+      const savedSingle = localStorage.getItem("padx_pref_last_single_tab");
+      if (savedSingle === "notes" || savedSingle === "files") {
+        setLastSingleTab(savedSingle);
+      }
       const savedLang = localStorage.getItem("padx_pref_language");
       if (savedLang) setActiveLanguage(savedLang);
     } catch {}
@@ -100,7 +110,13 @@ export default function NotePage() {
 
   useEffect(() => {
     if (!prefsLoadedRef.current) return;
-    try { localStorage.setItem("padx_pref_view_mode", activeTab); } catch {}
+    try {
+      localStorage.setItem("padx_pref_view_mode", activeTab);
+      if (activeTab === "notes" || activeTab === "files") {
+        setLastSingleTab(activeTab);
+        localStorage.setItem("padx_pref_last_single_tab", activeTab);
+      }
+    } catch {}
   }, [activeTab]);
 
   useEffect(() => {
@@ -163,6 +179,15 @@ export default function NotePage() {
 
   useEffect(() => {
     const loadPad = async () => {
+      // Check if this slug is a custom friendly alias
+      try {
+        const aliasSnap = await getDoc(doc(db, "padAliases", slug));
+        if (aliasSnap.exists() && aliasSnap.data()?.targetSlug) {
+          router.replace(`/${aliasSnap.data().targetSlug}`);
+          return;
+        }
+      } catch {}
+
       const settingsRef = doc(db, "padSettings", slug);
       const [adminRes, settingsSnap] = await Promise.all([
         fetch('/api/admin/heartbeat', { method: 'POST' }).catch(() => null),
@@ -679,9 +704,33 @@ export default function NotePage() {
       <main className="w-full max-w-[1400px] px-4 sm:px-8 flex-1 flex flex-col mx-auto">
         {!distractionFree && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 sm:mb-8 gap-4">
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground flex items-center gap-2">
-            <span className="text-foreground/50 font-mono">#</span> {slug} {isDecoyMode && <span className="text-sm font-normal text-foreground/50">(Decoy)</span>}
-          </h2>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground flex items-center gap-2">
+              <span className="text-foreground/50 font-mono">#</span> {slug} {isDecoyMode && <span className="text-sm font-normal text-foreground/50">(Decoy)</span>}
+            </h2>
+            <button
+              onClick={async () => {
+                const alias = await prompt({
+                  title: "Create Custom Friendly Link",
+                  placeholder: "e.g. my-notes (letters, numbers, hyphens)",
+                });
+                if (!alias) return;
+                const clean = alias.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-");
+                if (!clean) return;
+                await setDoc(doc(db, "padAliases", clean), {
+                  targetSlug: slug,
+                  createdAt: new Date().toISOString(),
+                });
+                const url = `${window.location.origin}/${clean}`;
+                navigator.clipboard.writeText(url).catch(() => {});
+                toast(`Alias /${clean} created & copied!`, "success");
+              }}
+              className="px-2.5 py-1 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-[11px] font-semibold text-foreground/70 hover:text-foreground transition-all"
+              title="Create a memorable custom link alias for this pad"
+            >
+              + Alias
+            </button>
+          </div>
           {/* Glassmorphic Responsive Tabs Navigation */}
           <div className="flex glass-clear p-1.5 rounded-2xl w-full sm:w-max overflow-x-auto scrollbar-hide border border-white/10 dark:border-white/10 border-black/10 shadow-inner">
             <button
@@ -707,7 +756,7 @@ export default function NotePage() {
               Files
             </button>
             <button
-              onClick={() => setActiveTab(activeTab === "split" ? "notes" : "split")}
+              onClick={() => setActiveTab(activeTab === "split" ? lastSingleTab : "split")}
               className={`hidden lg:flex flex-none px-4 py-2 rounded-xl font-semibold text-sm transition-all items-center justify-center gap-2 border ${
                 activeTab === 'split'
                   ? 'glass-frosted text-foreground border-foreground/20 shadow-md'
@@ -910,6 +959,43 @@ export default function NotePage() {
                     </div>
                   )}
                 </div>
+
+                {/* Run Code in Output Drawer */}
+                <button
+                  onClick={async () => {
+                    if (!localText.trim()) {
+                      toast("Write some code first", "info");
+                      return;
+                    }
+                    setRunningCode(true);
+                    try {
+                      const res = await fetch("/api/execute", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ code: localText, language: activeLanguage }),
+                      });
+                      const data = await res.json();
+                      setCodeOutput({
+                        text: data.output || data.stderr || data.error || "(No output)",
+                        error: !!(data.stderr || data.error),
+                      });
+                    } catch (err: any) {
+                      setCodeOutput({ text: "Execution error: " + (err?.message || "Failed"), error: true });
+                    } finally {
+                      setRunningCode(false);
+                    }
+                  }}
+                  disabled={runningCode}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                    editorTheme === 'light'
+                      ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                      : 'bg-white/15 text-white border-white/25 hover:bg-white/25'
+                  } disabled:opacity-50`}
+                  title="Run code & view output below editor"
+                >
+                  <Play size={12} />
+                  <span>{runningCode ? "Running..." : "Run"}</span>
+                </button>
               </div>
 
               {/* Right Controls: Live Word & Character Stats Pill + Zen Mode Toggle */}
@@ -973,6 +1059,29 @@ export default function NotePage() {
                 onStatusChange={setConnectionStatus}
               />
             </div>
+
+            {/* Collapsible Code Runner Output Drawer */}
+            {codeOutput && (
+              <div className={`mt-3 rounded-2xl border p-3.5 font-mono text-xs relative ${
+                editorTheme === 'light'
+                  ? 'bg-slate-100 border-slate-300 text-slate-900'
+                  : 'bg-black/60 border-white/15 text-gray-200'
+              }`}>
+                <div className="flex items-center justify-between mb-1.5 pb-1.5 border-b border-current/10">
+                  <span className={`font-bold text-[11px] uppercase tracking-wider ${codeOutput.error ? "text-red-500" : "text-emerald-500"}`}>
+                    {codeOutput.error ? "Execution Error" : "Code Output"}
+                  </span>
+                  <button
+                    onClick={() => setCodeOutput(null)}
+                    className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+                    title="Close Output"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <pre className="whitespace-pre-wrap break-words max-h-40 overflow-y-auto leading-relaxed">{codeOutput.text}</pre>
+              </div>
+            )}
           </div>
 
           {/* Files Tab */}

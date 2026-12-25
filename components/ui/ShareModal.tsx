@@ -89,37 +89,51 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
         </div>
         
         {/* Modal Body */}
-        <div className="p-6 sm:p-7 flex flex-col items-center gap-5 relative z-10">
-          
-          {/* Printer Slot Housing */}
-          <div className="w-full flex flex-col items-center">
-            <div className="w-full max-w-xs flex items-center justify-between px-1 mb-2">
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-emerald-400">
-                  Ticket Printer Online
-                </span>
-              </div>
-              <button
-                onClick={() => setPrintKey((k) => k + 1)}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-xl glass-clear hover:glass-frosted border border-white/10 text-[11px] font-mono text-gray-300 hover:text-white transition-all shadow-sm"
-                title="Reprint QR Ticket"
-              >
-                <Printer size={12} />
-                <span>Reprint</span>
-              </button>
+        <div className="p-6 sm:p-7 flex flex-col items-center gap-5 relative z-10 max-h-[82vh] overflow-y-auto">
+          {/* Access Level Selector (Top) */}
+          <div className="w-full flex flex-col gap-2">
+            <label className="text-xs font-semibold text-gray-300">Access Level</label>
+            <div className="flex rounded-2xl glass-clear p-1 border border-white/10">
+              {(['private', 'readonly', 'edit'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  onClick={() => handleModeChange(mode)}
+                  className={`flex-1 py-1.5 px-2 text-xs rounded-xl font-semibold transition-all ${
+                    sharingMode === mode
+                      ? 'bg-white text-black shadow-md'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {mode.charAt(0).toUpperCase() + mode.slice(1)}
+                </button>
+              ))}
             </div>
+            <p className="text-[10px] text-gray-400 text-center">
+              The pad link stays the same. The backend applies this rule instantly.
+            </p>
+          </div>
 
-            {/* Recessed Thermal Slot Slit */}
-            <div className="w-64 sm:w-72 h-3 bg-black/90 rounded-full border border-white/20 shadow-[inset_0_2px_5px_rgba(0,0,0,0.9)] relative z-20 mb-[-6px]" />
+          {/* Share Link Copy Bar (Top) */}
+          <div className="w-full relative group">
+            <input 
+              readOnly 
+              value={shareUrl} 
+              className="w-full glass-clear border border-white/15 rounded-2xl py-3 px-4 text-xs font-mono text-gray-200 outline-none pr-12 shadow-inner focus:border-white/40 transition-all"
+            />
+            <button 
+              onClick={handleCopy}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-xl bg-white text-black hover:bg-gray-200 transition-all font-bold shadow-md active:scale-95 flex items-center justify-center"
+              title="Copy Pad URL"
+            >
+              {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+            </button>
+          </div>
 
-            {/* Thermal Receipt Ticket Emerging from Slot */}
+          {/* Clean White Thermal Receipt */}
+          <div className="w-full flex flex-col items-center">
             <div
               key={printKey}
-              className="animate-receipt-print w-64 sm:w-72 bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-sm receipt-sawtooth shadow-[0_25px_50px_rgba(0,0,0,0.45)] border-x border-t border-slate-200/90 pt-4 pb-7 px-4 flex flex-col items-center relative z-10 font-mono"
+              className="animate-receipt-print w-64 sm:w-72 bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-xl receipt-sawtooth shadow-[0_25px_50px_rgba(0,0,0,0.45)] border-x border-t border-slate-200/90 pt-4 pb-7 px-4 flex flex-col items-center relative z-10 font-mono"
             >
               {/* Receipt Header Text */}
               <div className="w-full text-center space-y-0.5 border-b border-dashed border-slate-300 pb-2">
@@ -161,45 +175,6 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
                 ))}
               </div>
             </div>
-          </div>
-
-          {/* Access Level Selector */}
-          <div className="w-full flex flex-col gap-2 mt-1">
-            <label className="text-xs font-semibold text-gray-300">Access Level</label>
-            <div className="flex rounded-2xl glass-clear p-1 border border-white/10">
-              {(['private', 'readonly', 'edit'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  onClick={() => handleModeChange(mode)}
-                  className={`flex-1 py-1.5 px-2 text-xs rounded-xl font-semibold transition-all ${
-                    sharingMode === mode
-                      ? 'bg-white text-black shadow-md'
-                      : 'text-gray-400 hover:text-white'
-                  }`}
-                >
-                  {mode.charAt(0).toUpperCase() + mode.slice(1)}
-                </button>
-              ))}
-            </div>
-            <p className="text-[10px] text-gray-400 text-center">
-              The pad link stays the same. The backend applies this rule instantly.
-            </p>
-          </div>
-
-          {/* Share Link Copy Bar */}
-          <div className="w-full relative group">
-            <input 
-              readOnly 
-              value={shareUrl} 
-              className="w-full glass-clear border border-white/15 rounded-2xl py-3 px-4 text-xs font-mono text-gray-200 outline-none pr-12 shadow-inner focus:border-white/40 transition-all"
-            />
-            <button 
-              onClick={handleCopy}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-xl bg-white text-black hover:bg-gray-200 transition-all font-bold shadow-md active:scale-95 flex items-center justify-center"
-              title="Copy Pad URL"
-            >
-              {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-            </button>
           </div>
         </div>
       </div>

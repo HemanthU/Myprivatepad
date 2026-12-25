@@ -1,21 +1,23 @@
 import { useState, useEffect } from "react";
-import { Shield, Lock, Trash, Clock, Flame, Ghost, EyeOff, Save, X } from "lucide-react";
+import { Shield, Lock, Trash, Clock, Flame, Ghost, EyeOff, X } from "lucide-react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useToast } from "@/hooks/useToast";
 import { usePrompt } from "@/hooks/usePrompt";
+import PromptModal from "@/components/ui/PromptModal";
 
 export default function SecurityModal({ slug, isOpen, onClose }: { slug: string, isOpen: boolean, onClose: () => void }) {
   const [settings, setSettings] = useState<any>({});
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
-  const { prompt, confirm } = usePrompt();
+  const { prompt, confirm, isOpen: promptOpen, config, handleClose } = usePrompt();
 
   useEffect(() => {
     if (isOpen) {
+      setLoading(true);
       getDoc(doc(db, "padSettings", slug))
         .then(snap => {
-          if (snap.exists()) setSettings(snap.data());
+          setSettings(snap.exists() ? snap.data() : {});
         })
         .catch(console.error)
         .finally(() => setLoading(false));
@@ -23,10 +25,14 @@ export default function SecurityModal({ slug, isOpen, onClose }: { slug: string,
   }, [isOpen, slug]);
 
   const updateSetting = async (key: string, value: any) => {
-    const newSettings = { ...settings, [key]: value };
-    setSettings(newSettings);
-    await setDoc(doc(db, "padSettings", slug), newSettings, { merge: true });
-    toast("Security settings updated", "success");
+    try {
+      const newSettings = { ...settings, [key]: value };
+      setSettings(newSettings);
+      await setDoc(doc(db, "padSettings", slug), newSettings, { merge: true });
+      toast("Security settings updated", "success");
+    } catch (err: any) {
+      toast("Failed to update setting: " + (err?.message || "Unknown error"), "error");
+    }
   };
 
   const handlePasswordLock = async () => {
@@ -90,8 +96,9 @@ export default function SecurityModal({ slug, isOpen, onClose }: { slug: string,
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <PromptModal isOpen={promptOpen} config={config} onClose={handleClose} />
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
         <div className="p-6 border-b border-slate-200 dark:border-white/10 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white/10 text-white rounded-xl">

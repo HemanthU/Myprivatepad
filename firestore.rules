@@ -53,6 +53,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Custom friendly slug aliases
+    match /padAliases/{alias} {
+      allow read, write: if true;
+    }
+
     // Deny everything else by default
     match /{document=**} {
       allow read, write: if false;

@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio, Mic, Monitor, Camera, Square as StopIcon } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
@@ -42,7 +42,12 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
   const [search, setSearch] = useState("");
   const [encryptUploads, setEncryptUploads] = useState(false);
   const [burnUploads, setBurnUploads] = useState(false);
-  const [compressImages, setCompressImages] = useState(true);
+  const [compressImages, setCompressImages] = useState(false);
+  const [p2pMode, setP2pMode] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [recordingScreen, setRecordingScreen] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const [previewFile, setPreviewFile] = useState<FileMetadata | null>(null);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
@@ -76,9 +81,16 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       if (savedVault !== null) setEncryptUploads(savedVault === "true");
       const savedBurn = localStorage.getItem("padx_pref_burn_mode");
       if (savedBurn !== null) setBurnUploads(savedBurn === "true");
+      const savedP2P = localStorage.getItem("padx_pref_p2p_mode");
+      if (savedP2P !== null) setP2pMode(savedP2P === "true");
     } catch {}
     prefsLoadedRef.current = true;
   }, []);
+
+  useEffect(() => {
+    if (!prefsLoadedRef.current) return;
+    try { localStorage.setItem("padx_pref_p2p_mode", String(p2pMode)); } catch {}
+  }, [p2pMode]);
 
   useEffect(() => {
     if (!prefsLoadedRef.current) return;
@@ -244,11 +256,19 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
   const onDrop = useCallback(
     (acceptedFiles: File[]) => {
+      if (p2pMode && acceptedFiles.length > 0) {
+        startP2PBeam(acceptedFiles[0]);
+        if (acceptedFiles.length > 1) {
+          toast("P2P Mode beams 1 file at a time — beaming first file.", "info");
+        }
+        return;
+      }
+
       acceptedFiles.forEach(async (rawFile) => {
         const file = compressImages ? await compressImageFile(rawFile) : rawFile;
 
         if (file.size > MAX_FILE_SIZE) {
-          toast(`"${file.name}" is too large. Max 100MB per file.`, "error");
+          toast(`"${file.name}" is too large for Cloud (max 200MB). Toggle P2P Mode for unlimited size!`, "error");
           return;
         }
 
@@ -777,7 +797,11 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     if (beamCleanupRef.current) beamCleanupRef.current();
     if (beamPcRef.current) beamPcRef.current.close();
 
-    const beamId = Math.random().toString(36).substring(2, 11);
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let beamId = "";
+    for (let i = 0; i < 6; i++) {
+      beamId += chars[Math.floor(Math.random() * chars.length)];
+    }
     const beamUrl = `${window.location.origin}/beam/${beamId}`;
     setBeamSession({ id: beamId, file, url: beamUrl, status: "waiting", progress: 0 });
 
@@ -865,10 +889,70 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         unsubRoom();
         unsubCand();
       };
-      navigator.clipboard.writeText(beamUrl).catch(() => {});
-      toast("P2P Beam link copied! Keep this tab open until transfer finishes.", "info");
+      navigator.clipboard.writeText(beamId).catch(() => {});
+      toast(`P2P Beam code "${beamId}" copied! Keep this tab open until transfer finishes.`, "info");
     } catch {
       setBeamSession((prev) => (prev ? { ...prev, status: "error" } : null));
+    }
+  };
+
+  const toggleVoiceMemo = async () => {
+    if (recordingVoice && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecordingVoice(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        const file = new File([blob], `voice-memo-${Date.now()}.webm`, { type: "audio/webm" });
+        onDrop([file]);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingVoice(true);
+      toast("Recording voice memo... Click again to stop & upload.", "info");
+    } catch {
+      toast("Microphone access denied or unavailable.", "error");
+    }
+  };
+
+  const toggleScreenRecord = async () => {
+    if (recordingScreen && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecordingScreen(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const file = new File([blob], `screen-clip-${Date.now()}.webm`, { type: "video/webm" });
+        onDrop([file]);
+      };
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (recorder.state !== "inactive") recorder.stop();
+        setRecordingScreen(false);
+      });
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingScreen(true);
+      toast("Recording screen... Click Stop to save & upload.", "info");
+    } catch {
+      toast("Screen recording cancelled or unavailable.", "error");
     }
   };
 
@@ -1147,25 +1231,25 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             <p className="text-xs text-slate-600 dark:text-white/60 font-mono mt-1.5 flex flex-wrap items-center justify-center gap-2">
               <span>Auto-Retry Upload Engine</span>
               <span>•</span>
-              <span>Max 100MB</span>
+              <span>Max 200MB (Unlimited via P2P)</span>
               <span>•</span>
               <span className="px-2 py-0.5 rounded-md glass-clear border border-slate-300/70 dark:border-white/10 text-[10px] uppercase font-sans tracking-wide">Ctrl + U / Ctrl + V</span>
             </p>
           </div>
 
           {/* Interactive Mode Options - Frosted Glass Toggle Pills */}
-          <div className="flex flex-wrap items-center justify-center gap-3 mt-3" onClick={(e) => e.stopPropagation()}>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-3" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setEncryptUploads(!encryptUploads)}
-              className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
                 encryptUploads
                   ? "bg-slate-900/15 border-slate-900 text-slate-900 dark:bg-white/15 dark:border-white dark:text-white shadow-lg"
                   : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
               }`}
             >
               <Lock size={14} className={encryptUploads ? "text-slate-900 dark:text-white" : "text-slate-500 dark:text-gray-400"} />
-              <span>Vault Mode (AES-256)</span>
+              <span>Vault Mode</span>
               <div className={`w-7 h-4 rounded-full transition-colors flex items-center p-0.5 ${
                 encryptUploads ? "bg-slate-900 dark:bg-white justify-end" : "bg-gray-400/40 dark:bg-gray-600/40 justify-start"
               }`}>
@@ -1176,7 +1260,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             <button
               type="button"
               onClick={() => setBurnUploads(!burnUploads)}
-              className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
                 burnUploads
                   ? "bg-orange-500/15 border-orange-500 dark:border-orange-400 text-orange-600 dark:text-orange-400 shadow-lg shadow-orange-500/20"
                   : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
@@ -1194,7 +1278,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             <button
               type="button"
               onClick={() => setCompressImages(!compressImages)}
-              className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
                 compressImages
                   ? "bg-slate-900/15 border-slate-900 text-slate-900 dark:bg-white/15 dark:border-white dark:text-white shadow-lg"
                   : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
@@ -1210,25 +1294,77 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               </div>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setP2pMode(!p2pMode)}
+              className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border ${
+                p2pMode
+                  ? "bg-emerald-500/15 border-emerald-500 dark:border-emerald-400 text-emerald-700 dark:text-emerald-400 shadow-lg"
+                  : "glass-clear border-slate-300/80 dark:border-white/10 text-slate-600 dark:text-gray-400 hover:text-foreground"
+              }`}
+              title="Stream dropped/selected files directly via 6-char P2P code (no size limit)"
+            >
+              <Radio size={14} className={p2pMode ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500 dark:text-gray-400"} />
+              <span>P2P Mode</span>
+              <div className={`w-7 h-4 rounded-full transition-colors flex items-center p-0.5 ${
+                p2pMode ? "bg-emerald-500 justify-end" : "bg-gray-400/40 dark:bg-gray-600/40 justify-start"
+              }`}>
+                <div className="w-3 h-3 rounded-full bg-white shadow-sm" />
+              </div>
+            </button>
+          </div>
+
+          {/* Quick Capture & P2P Receive Bar */}
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-1" onClick={(e) => e.stopPropagation()}>
             <input
-              ref={beamInputRef}
+              ref={cameraInputRef}
               type="file"
+              accept="image/*"
+              capture="environment"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) startP2PBeam(f);
+                if (f) onDrop([f]);
                 e.target.value = "";
               }}
             />
             <button
               type="button"
-              onClick={() => beamInputRef.current?.click()}
-              className="flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border glass-clear border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-white hover:border-slate-500 dark:hover:border-white/40"
-              title="Stream any file size (500MB, 2GB+) directly peer-to-peer via WebRTC"
+              onClick={() => cameraInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-foreground"
             >
-              <Radio size={14} />
-              <span>P2P Beam (No Limit)</span>
+              <Camera size={13} /> Take Photo
             </button>
+            <button
+              type="button"
+              onClick={toggleScreenRecord}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                recordingScreen
+                  ? "bg-red-500/20 border-red-500 text-red-600 dark:text-red-400 animate-pulse"
+                  : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/10 text-slate-700 dark:text-gray-300 hover:text-foreground"
+              }`}
+            >
+              {recordingScreen ? <StopIcon size={13} /> : <Monitor size={13} />}
+              {recordingScreen ? "Stop Screen" : "Record Screen"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleVoiceMemo}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                recordingVoice
+                  ? "bg-red-500/20 border-red-500 text-red-600 dark:text-red-400 animate-pulse"
+                  : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/10 text-slate-700 dark:text-gray-300 hover:text-foreground"
+              }`}
+            >
+              {recordingVoice ? <StopIcon size={13} /> : <Mic size={13} />}
+              {recordingVoice ? "Stop Voice" : "Voice Memo"}
+            </button>
+            <a
+              href="/beam"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-foreground"
+            >
+              <Radio size={13} /> Receive P2P Code
+            </a>
           </div>
         </div>
       </div>
@@ -2162,8 +2298,29 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               </p>
             </div>
 
+            {/* 6-Character Beam Code Box */}
+            <div className="w-full p-3.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 flex items-center justify-between gap-3">
+              <div className="text-left">
+                <p className="text-[10px] uppercase tracking-wider font-bold text-slate-500 dark:text-gray-400">
+                  Beam Code (enter at /beam)
+                </p>
+                <p className="text-2xl font-mono font-black tracking-[0.25em] text-slate-900 dark:text-white">
+                  {beamSession.id}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(beamSession.id);
+                  toast(`Copied code "${beamSession.id}"!`, "success");
+                }}
+                className="px-3 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold shrink-0 flex items-center gap-1.5"
+              >
+                <Copy size={12} /> Copy Code
+              </button>
+            </div>
+
             <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm">
-              <QRCodeSVG value={beamSession.url} size={136} />
+              <QRCodeSVG value={beamSession.url} size={120} />
             </div>
 
             <div className="w-full p-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-between gap-2">

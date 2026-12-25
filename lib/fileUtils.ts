@@ -3,8 +3,8 @@ import { db } from "@/lib/firebase";
 import JSZip from "jszip";
 
 export const CHUNK_SIZE = 700 * 1024;
-// Max file size: 100MB (up to ~146 Firestore chunks with auto-retry)
-export const MAX_FILE_SIZE = 100 * 1024 * 1024;
+// Max cloud file size: 200MB (P2P Beam supports unlimited file size)
+export const MAX_FILE_SIZE = 200 * 1024 * 1024;
 // 24 hours retention for Recently Deleted bin
 export const TRASH_RETENTION_MS = 24 * 60 * 60 * 1000;
 
