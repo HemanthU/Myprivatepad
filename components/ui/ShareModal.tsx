@@ -65,7 +65,7 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm flex flex-col items-center gap-4 relative animate-in zoom-in-95 duration-200 text-white my-auto"
+        className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-5 relative animate-in zoom-in-95 duration-200 text-white my-auto"
       >
         <button
           onClick={onClose}
@@ -112,32 +112,32 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
 
         {/* Black Printer Slot Bar + White Receipt */}
         <div className="w-full flex flex-col items-center pt-1">
-          <div className="w-64 sm:w-72 h-3.5 bg-black rounded-full border border-white/25 shadow-[inset_0_2px_6px_rgba(0,0,0,0.95)] relative z-20 mb-[-6px]" />
+          <div className="w-72 sm:w-88 h-4 bg-black rounded-full border border-white/25 shadow-[inset_0_2px_6px_rgba(0,0,0,0.95)] relative z-20 mb-[-6px]" />
 
           <div
             key={printKey}
-            className="animate-receipt-print w-64 sm:w-72 bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-sm receipt-sawtooth shadow-[0_25px_50px_rgba(0,0,0,0.55)] border-x border-t border-slate-200/90 pt-4 pb-7 px-4 flex flex-col items-center relative z-10 font-mono"
+            className="animate-receipt-print w-72 sm:w-88 bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-sm receipt-sawtooth shadow-[0_25px_50px_rgba(0,0,0,0.55)] border-x border-t border-slate-200/90 pt-5 pb-8 px-6 flex flex-col items-center relative z-10 font-mono"
           >
             {/* Receipt Header Text */}
-            <div className="w-full text-center space-y-0.5 border-b border-dashed border-slate-300 pb-2">
-              <p className="text-[11px] font-black tracking-widest uppercase text-slate-800">*** PADX PASS ***</p>
-              <p className="text-[9px] text-slate-500 truncate">ID: #{slug}</p>
-              <p className="text-[9px] text-slate-400">{formattedDate}</p>
+            <div className="w-full text-center space-y-1 border-b border-dashed border-slate-300 pb-2.5">
+              <p className="text-xs font-black tracking-widest uppercase text-slate-800">*** PADX PASS ***</p>
+              <p className="text-[11px] text-slate-500 truncate">ID: #{slug}</p>
+              <p className="text-[10px] text-slate-400">{formattedDate}</p>
             </div>
 
             {/* Status Row */}
-            <div className="w-full flex justify-between items-center py-1.5 text-[9px] font-semibold text-slate-600 border-b border-dashed border-slate-300">
+            <div className="w-full flex justify-between items-center py-2 text-[10px] font-semibold text-slate-600 border-b border-dashed border-slate-300">
               <span>ACCESS:</span>
-              <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 uppercase font-bold text-[8px]">
+              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 uppercase font-bold text-[9px]">
                 {sharingMode}
               </span>
             </div>
 
             {/* QR Code Container */}
-            <div className="p-3 bg-white rounded-2xl border border-slate-200/90 shadow-inner my-2.5 flex items-center justify-center">
+            <div className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-inner my-3 flex items-center justify-center">
               <QRCodeSVG 
                 value={shareUrl} 
-                size={144} 
+                size={180} 
                 bgColor={"#ffffff"} 
                 fgColor={"#0f172a"} 
                 level={"Q"} 
@@ -146,13 +146,13 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
             </div>
 
             {/* Scan Instruction */}
-            <div className="w-full text-center border-t border-dashed border-slate-300 pt-1.5">
-              <p className="text-[10px] font-extrabold tracking-wider uppercase text-slate-800">POINT CAMERA TO OPEN</p>
-              <p className="text-[8px] text-slate-400 mt-0.5">ENCRYPTED VIA WEBRTC</p>
+            <div className="w-full text-center border-t border-dashed border-slate-300 pt-2">
+              <p className="text-[11px] font-extrabold tracking-wider uppercase text-slate-800">POINT CAMERA TO OPEN</p>
+              <p className="text-[9px] text-slate-400 mt-0.5">ENCRYPTED VIA WEBRTC</p>
             </div>
 
             {/* Simulated Thermal Barcode */}
-            <div className="flex items-center justify-center gap-[2px] h-5 w-40 mt-2 opacity-65">
+            <div className="flex items-center justify-center gap-[2px] h-6 w-48 mt-2.5 opacity-65">
               {[2, 1, 3, 1, 2, 4, 1, 3, 2, 1, 4, 2, 1, 3, 2, 4, 1, 2, 3, 1, 4, 2].map((w, idx) => (
                 <div key={idx} className="bg-slate-900 h-full" style={{ width: `${w}px` }} />
               ))}

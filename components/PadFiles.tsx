@@ -399,7 +399,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
         }
       });
     },
-    [slug, encryptUploads, burnUploads, compressImages, toast]
+    [slug, encryptUploads, burnUploads, compressImages, p2pMode, toast]
   );
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({ onDrop, noClick: false });
