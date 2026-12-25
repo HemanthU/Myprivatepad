@@ -31,6 +31,7 @@ import {
   triggerBrowserDownload,
   withRetry,
   compressImageFile,
+  uploadToExternalStorage,
 } from "@/lib/fileUtils";
 
 export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: boolean }) {
@@ -156,6 +157,17 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
       const url = blobCache.current.get(file.fileId)!;
       if (url.startsWith("blob:")) window.URL.revokeObjectURL(url);
       blobCache.current.delete(file.fileId);
+    }
+
+    if (file.storageProvider && file.storageKey) {
+      fetch("/api/storage/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storageProvider: file.storageProvider,
+          storageKey: file.storageKey,
+        }),
+      }).catch(() => {});
     }
 
     if (file.chunkCount) {
@@ -303,54 +315,80 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
             };
             await withRetry(() => setDoc(doc(db, "files", fileId), metadata));
           } else {
-            // High-speed parallel chunked upload with auto-retry (3x per chunk)
-            const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-            const metadata: FileMetadata = {
-              fileId,
-              padId: slug,
-              fileName: file.name,
-              fileType: file.type || "application/octet-stream",
-              fileSize: file.size,
-              uploadedAt: new Date().toISOString(),
-              storagePath: "firestore-chunked",
-              downloadUrl: "",
-              isEncrypted: encryptUploads,
-              isBurnAfterRead: burnUploads,
-              totalViews: 0,
-              totalDownloads: 0,
-              chunkCount: totalChunks,
-            };
-
-            const chunkPromises = Array.from({ length: totalChunks }, async (_, i) => {
-              const start = i * CHUNK_SIZE;
-              const end = Math.min(start + CHUNK_SIZE, file.size);
-              const chunkBlob = file.slice(start, end);
-              const arrayBuffer = await chunkBlob.arrayBuffer();
-              const chunkBase64 = uint8ToBase64(new Uint8Array(arrayBuffer));
-              return { index: i, base64: chunkBase64 };
+            // Try direct zero-lag external storage (Supabase / UploadThing / Cloudinary) first
+            const external = await uploadToExternalStorage(file, slug, fileId, (p) => {
+              setUploadingFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, progress: p } : f)));
             });
 
-            const processedChunks = await Promise.all(chunkPromises);
+            if (external) {
+              const metadata: FileMetadata = {
+                fileId,
+                padId: slug,
+                fileName: file.name,
+                fileType: file.type || "application/octet-stream",
+                fileSize: file.size,
+                uploadedAt: new Date().toISOString(),
+                storagePath: external.provider,
+                storageProvider: external.provider,
+                storageKey: external.storageKey,
+                downloadUrl: external.downloadUrl,
+                isEncrypted: encryptUploads,
+                isBurnAfterRead: burnUploads,
+                totalViews: 0,
+                totalDownloads: 0,
+              };
+              await withRetry(() => setDoc(doc(db, "files", fileId), metadata));
+            } else {
+              // Fallback: High-speed parallel chunked upload to Firestore with auto-retry (3x per chunk)
+              const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+              const metadata: FileMetadata = {
+                fileId,
+                padId: slug,
+                fileName: file.name,
+                fileType: file.type || "application/octet-stream",
+                fileSize: file.size,
+                uploadedAt: new Date().toISOString(),
+                storagePath: "firestore-chunked",
+                storageProvider: "firestore-chunked",
+                downloadUrl: "",
+                isEncrypted: encryptUploads,
+                isBurnAfterRead: burnUploads,
+                totalViews: 0,
+                totalDownloads: 0,
+                chunkCount: totalChunks,
+              };
 
-            let completed = 0;
-            const concurrency = 6;
-            const queue = [...processedChunks];
-            const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-              while (queue.length > 0) {
-                const chunk = queue.shift()!;
-                await withRetry(() =>
-                  setDoc(doc(db, "files", fileId, "chunks", chunk.index.toString()), { data: chunk.base64 })
-                );
-                completed++;
-                const progress = Math.min(95, Math.round((completed / totalChunks) * 95));
-                setUploadingFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, progress } : f)));
-              }
-            });
+              const chunkPromises = Array.from({ length: totalChunks }, async (_, i) => {
+                const start = i * CHUNK_SIZE;
+                const end = Math.min(start + CHUNK_SIZE, file.size);
+                const chunkBlob = file.slice(start, end);
+                const arrayBuffer = await chunkBlob.arrayBuffer();
+                const chunkBase64 = uint8ToBase64(new Uint8Array(arrayBuffer));
+                return { index: i, base64: chunkBase64 };
+              });
 
-            await Promise.all([
-              withRetry(() => setDoc(doc(db, "files", fileId), metadata)),
-              ...workers
-            ]);
+              const processedChunks = await Promise.all(chunkPromises);
+
+              let completed = 0;
+              const concurrency = 6;
+              const queue = [...processedChunks];
+              const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+                while (queue.length > 0) {
+                  const chunk = queue.shift()!;
+                  await withRetry(() =>
+                    setDoc(doc(db, "files", fileId, "chunks", chunk.index.toString()), { data: chunk.base64 })
+                  );
+                  completed++;
+                  const progress = Math.min(95, Math.round((completed / totalChunks) * 95));
+                  setUploadingFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, progress } : f)));
+                }
+              });
+
+              await Promise.all([
+                withRetry(() => setDoc(doc(db, "files", fileId), metadata)),
+                ...workers
+              ]);
+            }
           }
 
           setUploadingFiles((prev) => prev.filter((f) => f.id !== fileId));
@@ -512,10 +550,19 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     setCurrentSlideIndex(0);
     setPreviewLoading(file.fileId);
 
-    // If cached in memory, show immediately in 0ms!
+    // If cached in memory or direct CDN URL for streamable media, show immediately in 0ms!
+    const category = getFileCategory(file.fileType, file.fileName);
     const isCached = blobCache.current.has(file.fileId);
+    const isDirectStreamable =
+      !isCached &&
+      file.downloadUrl?.startsWith("https://") &&
+      ["image", "audio", "video", "pdf"].includes(category);
+
     if (isCached) {
       setPreviewBlobUrl(blobCache.current.get(file.fileId)!);
+      setPreviewProgress(100);
+    } else if (isDirectStreamable) {
+      setPreviewBlobUrl(file.downloadUrl);
       setPreviewProgress(100);
     } else {
       setPreviewBlobUrl(null);
@@ -523,8 +570,9 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     }
 
     try {
-      const category = getFileCategory(file.fileType, file.fileName);
-      const blobUrl = await fetchFileBlob(file, (p) => setPreviewProgress(p));
+      const blobUrl = isDirectStreamable
+        ? file.downloadUrl
+        : await fetchFileBlob(file, (p) => setPreviewProgress(p));
       setPreviewBlobUrl(blobUrl);
 
       // Fast text fetch for code / plain text files

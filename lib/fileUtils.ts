@@ -8,6 +8,13 @@ export const MAX_FILE_SIZE = 200 * 1024 * 1024;
 // 24 hours retention for Recently Deleted bin
 export const TRASH_RETENTION_MS = 24 * 60 * 60 * 1000;
 
+export type StorageProvider =
+  | "firestore-inline"
+  | "firestore-chunked"
+  | "supabase"
+  | "uploadthing"
+  | "cloudinary";
+
 export type FileMetadata = {
   fileId: string;
   padId: string;
@@ -16,6 +23,8 @@ export type FileMetadata = {
   fileSize: number;
   uploadedAt: string;
   storagePath: string;
+  storageProvider?: StorageProvider;
+  storageKey?: string;
   downloadUrl: string;
   isEncrypted: boolean;
   isBurnAfterRead: boolean;
@@ -245,7 +254,94 @@ export function getFileCategory(type: string, fileName: string = ""): FileCatego
   return "other";
 }
 
-/** Assemble a file from inline dataUrl or Firestore chunks into a Blob + ObjectURL */
+/** Zero-lag direct browser-to-cloud upload via XHR (Supabase, UploadThing, Cloudinary) */
+export async function uploadToExternalStorage(
+  file: File,
+  padId: string,
+  fileId: string,
+  onProgress?: (p: number) => void
+): Promise<{
+  provider: "supabase" | "uploadthing" | "cloudinary";
+  downloadUrl: string;
+  storageKey: string;
+} | null> {
+  try {
+    const signRes = await fetch("/api/storage/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || "application/octet-stream",
+        padId,
+        fileId,
+      }),
+    });
+    if (!signRes.ok) return null;
+    const sign = await signRes.json();
+    if (!sign?.provider || sign.provider === "firestore" || !sign.uploadUrl) {
+      return null;
+    }
+
+    return await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(sign.provider === "supabase" ? "PUT" : "POST", sign.uploadUrl, true);
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) {
+          onProgress(Math.min(96, Math.round((e.loaded / e.total) * 96)));
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (sign.provider === "cloudinary") {
+            try {
+              const resp = JSON.parse(xhr.responseText);
+              resolve({
+                provider: "cloudinary",
+                downloadUrl: resp.secure_url,
+                storageKey: resp.public_id,
+              });
+            } catch {
+              reject(new Error("Invalid Cloudinary response"));
+            }
+          } else {
+            resolve({
+              provider: sign.provider,
+              downloadUrl: sign.publicUrl,
+              storageKey: sign.storageKey,
+            });
+          }
+        } else {
+          reject(new Error(`${sign.provider} upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error(`${sign.provider} network error`));
+
+      if (sign.provider === "supabase") {
+        xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+        xhr.setRequestHeader("x-upsert", "true");
+        xhr.send(file);
+      } else {
+        const form = new FormData();
+        if (sign.fields) {
+          for (const [k, v] of Object.entries(sign.fields)) {
+            form.append(k, String(v));
+          }
+        }
+        form.append("file", file);
+        xhr.send(form);
+      }
+    });
+  } catch (err) {
+    console.warn("External storage upload fallback to Firestore:", err);
+    return null;
+  }
+}
+
+/** Assemble a file from inline dataUrl, CDN URL, or Firestore chunks into a Blob + ObjectURL */
 export async function assembleFileBlob(
   file: FileMetadata,
   onProgress?: (p: number) => void
