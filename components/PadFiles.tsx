@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, getDoc, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio, Mic, Monitor, Camera, Square as StopIcon } from "lucide-react";
+import { FileText, Image as ImageIcon, Archive, File as FileIcon, X, Download, Trash, Eye, UploadCloud, Lock, Search, Flame, Star, Tag, Loader2, ScanText, Copy, ChevronLeft, ChevronRight, Music, Video, Code, Check, LayoutList, LayoutGrid, Share2, Link2, Clock, CheckSquare, Square, Ban, RotateCcw, Sparkles, Radio, Mic, Monitor, Camera, Square as StopIcon, Pencil } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { formatDistanceToNow } from "date-fns";
 import { usePrompt } from "@/hooks/usePrompt";
@@ -128,6 +128,8 @@ export default function PadFiles({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
   const [zipDownloading, setZipDownloading] = useState(false);
+  const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
 
   // Share modal & Active Links Manager state
   const [shareTarget, setShareTarget] = useState<FileMetadata[] | null>(null);
@@ -724,6 +726,25 @@ export default function PadFiles({
     await setDoc(doc(db, "files", file.fileId), { ...file, tags: updatedTags }, { merge: true });
   };
 
+  const startRename = (file: FileMetadata) => {
+    setRenamingFileId(file.fileId);
+    setRenameValue(file.fileName);
+  };
+
+  const commitRename = async (file: FileMetadata) => {
+    const trimmed = renameValue.trim();
+    setRenamingFileId(null);
+    if (!trimmed || trimmed === file.fileName) return;
+    setFiles((prev) => prev.map((f) => (f.fileId === file.fileId ? { ...f, fileName: trimmed } : f)));
+    try {
+      await setDoc(doc(db, "files", file.fileId), { fileName: trimmed }, { merge: true });
+      toast(`Renamed to "${trimmed}"`, "success");
+    } catch {
+      setFiles((prev) => prev.map((f) => (f.fileId === file.fileId ? { ...f, fileName: file.fileName } : f)));
+      toast("Rename failed", "error");
+    }
+  };
+
   const syncShareLinkDoc = async (
     id: string,
     targetFiles: FileMetadata[],
@@ -1197,9 +1218,29 @@ export default function PadFiles({
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm text-foreground truncate cursor-pointer hover:opacity-75 transition-opacity" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>
-                {f.fileName}
-              </span>
+              {renamingFileId === f.fileId ? (
+                <input
+                  autoFocus
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  onClick={(e) => e.stopPropagation()}
+                  onBlur={() => commitRename(f)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); commitRename(f); }
+                    if (e.key === "Escape") { e.stopPropagation(); setRenamingFileId(null); }
+                  }}
+                  className="px-2 py-0.5 rounded-lg glass-clear border border-slate-400 dark:border-white/40 text-sm font-semibold text-foreground outline-none w-full max-w-[240px]"
+                />
+              ) : (
+                <span
+                  className="font-semibold text-sm text-foreground truncate cursor-pointer hover:opacity-75 transition-opacity"
+                  onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }}
+                  onDoubleClick={(e) => { e.stopPropagation(); startRename(f); }}
+                  title={`${f.fileName} (double-click to rename)`}
+                >
+                  {f.fileName}
+                </span>
+              )}
               {f.isEncrypted && <span title="Vault Encrypted"><Lock size={12} className="text-slate-700 dark:text-white shrink-0" /></span>}
               {f.isBurnAfterRead && <span title="Burn After Read"><Flame size={12} className="text-orange-500 dark:text-orange-400 shrink-0" /></span>}
               {f.expiresAt && (
@@ -1260,6 +1301,9 @@ export default function PadFiles({
           <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors border border-slate-300/70 dark:border-white/10" title="Add Tag">
             <Tag size={13} />
           </button>
+          <button onClick={() => startRename(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors border border-slate-300/70 dark:border-white/10" title="Rename File">
+            <Pencil size={13} />
+          </button>
           <button onClick={() => deleteFile(f)} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 rounded-xl transition-colors border border-red-500/20" title="Move to Bin (24h)">
             <Trash size={13} />
           </button>
@@ -1316,7 +1360,29 @@ export default function PadFiles({
             </button>
           </div>
         </div>
-        <h4 className="font-semibold text-sm line-clamp-1 break-all mb-1 text-foreground cursor-pointer hover:opacity-75 transition-opacity" onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }} title={f.fileName}>{f.fileName}</h4>
+        {renamingFileId === f.fileId ? (
+          <input
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            onBlur={() => commitRename(f)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); commitRename(f); }
+              if (e.key === "Escape") { e.stopPropagation(); setRenamingFileId(null); }
+            }}
+            className="w-full px-2 py-0.5 mb-1 rounded-lg glass-clear border border-slate-400 dark:border-white/40 text-sm font-semibold text-foreground outline-none"
+          />
+        ) : (
+          <h4
+            className="font-semibold text-sm line-clamp-1 break-all mb-1 text-foreground cursor-pointer hover:opacity-75 transition-opacity"
+            onClick={(e) => { if (!selectionMode) { e.stopPropagation(); handlePreview(f); } }}
+            onDoubleClick={(e) => { e.stopPropagation(); startRename(f); }}
+            title={`${f.fileName} (double-click to rename)`}
+          >
+            {f.fileName}
+          </h4>
+        )}
 
         <div className="flex flex-wrap gap-1 mb-2 min-h-[20px]">
           {f.tags?.map((t) => (
@@ -1344,6 +1410,9 @@ export default function PadFiles({
           <button onClick={() => addTag(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-foreground transition-colors border border-slate-300/70 dark:border-white/10" title="Add Tag">
             <Tag size={13} />
           </button>
+          <button onClick={() => startRename(f)} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-foreground transition-colors border border-slate-300/70 dark:border-white/10" title="Rename File">
+            <Pencil size={13} />
+          </button>
           <button onClick={() => handleDownload(f)} disabled={downloadingFileId === f.fileId} className="p-1.5 glass-clear hover:glass-frosted rounded-xl text-slate-600 dark:text-gray-400 hover:text-foreground transition-colors border border-slate-300/70 dark:border-white/10 disabled:opacity-50" title="Download">
             {downloadingFileId === f.fileId ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           </button>
@@ -1369,7 +1438,7 @@ export default function PadFiles({
               <UploadCloud size={36} />
             </div>
             <p className="text-lg font-extrabold text-slate-900 dark:text-white">Drop files anywhere to upload</p>
-            <p className="text-xs text-slate-600 dark:text-gray-400 font-mono">Uploading directly to #{slug} (max 100MB)</p>
+            <p className="text-xs text-slate-600 dark:text-gray-400 font-mono">Uploading directly to #{slug} (max 200MB)</p>
           </div>
         </div>
       )}
