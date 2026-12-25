@@ -1,0 +1,336 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { formatSize, triggerBrowserDownload } from "@/lib/fileUtils";
+import {
+  Radio,
+  Download,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldCheck,
+  X,
+  ArrowRight,
+  ArrowLeft,
+} from "lucide-react";
+
+const ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+  ],
+};
+
+interface P2PReceiveModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export default function P2PReceiveModal({ isOpen, onClose }: P2PReceiveModalProps) {
+  const [codeInput, setCodeInput] = useState("");
+  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const [meta, setMeta] = useState<{ fileName: string; fileSize: number; fileType: string } | null>(null);
+  const [status, setStatus] = useState<"idle" | "connecting" | "receiving" | "completed" | "error">("idle");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [receivedBytes, setReceivedBytes] = useState(0);
+  const [speedMBps, setSpeedMBps] = useState(0);
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+
+  const chunksRef = useRef<ArrayBuffer[]>([]);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  const resetConnection = () => {
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    pcRef.current?.close();
+    pcRef.current = null;
+    chunksRef.current = [];
+    if (downloadUrl && downloadUrl.startsWith("blob:")) {
+      window.URL.revokeObjectURL(downloadUrl);
+    }
+    setDownloadUrl(null);
+    setMeta(null);
+    setReceivedBytes(0);
+    setSpeedMBps(0);
+    setErrorMsg(null);
+    setStatus("idle");
+    setActiveCode(null);
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      resetConnection();
+      setCodeInput("");
+    }
+    return () => {
+      cleanupRef.current?.();
+      pcRef.current?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  const startReceive = async (code: string) => {
+    const cleaned = code.trim().toUpperCase();
+    if (!cleaned) return;
+    setActiveCode(cleaned);
+    setStatus("connecting");
+    setErrorMsg(null);
+    setReceivedBytes(0);
+    setSpeedMBps(0);
+    chunksRef.current = [];
+
+    try {
+      const beamDocId = `beam_${cleaned}`;
+      const beamRef = doc(db, "files", beamDocId);
+      const snap = await getDoc(beamRef);
+
+      if (!snap.exists()) {
+        setStatus("error");
+        setErrorMsg("Beam code not found or sender closed their tab.");
+        return;
+      }
+
+      const data = snap.data();
+      if (!data.offer) {
+        setStatus("error");
+        setErrorMsg("Sender is still initializing. Try again in a second.");
+        return;
+      }
+
+      setMeta({
+        fileName: data.fileName,
+        fileSize: data.fileSize,
+        fileType: data.fileType || "application/octet-stream",
+      });
+
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      pcRef.current = pc;
+
+      let totalBytes = 0;
+      let lastBytes = 0;
+      let lastUiTick = Date.now();
+      let lastSpeedTick = Date.now();
+
+      pc.ondatachannel = (event) => {
+        const channel = event.channel;
+        channel.binaryType = "arraybuffer";
+
+        channel.onopen = () => {
+          setStatus("receiving");
+          lastUiTick = Date.now();
+          lastSpeedTick = Date.now();
+        };
+
+        channel.onmessage = (msgEvent) => {
+          if (typeof msgEvent.data === "string") {
+            if (msgEvent.data === "__EOF__") {
+              setReceivedBytes(totalBytes);
+              const blob = new Blob(chunksRef.current, {
+                type: data.fileType || "application/octet-stream",
+              });
+              const url = window.URL.createObjectURL(blob);
+              setDownloadUrl(url);
+              setStatus("completed");
+              triggerBrowserDownload(url, data.fileName);
+              return;
+            }
+          } else if (msgEvent.data instanceof ArrayBuffer) {
+            chunksRef.current.push(msgEvent.data);
+            totalBytes += msgEvent.data.byteLength;
+
+            const now = Date.now();
+            if (now - lastUiTick >= 150) {
+              setReceivedBytes(totalBytes);
+              lastUiTick = now;
+            }
+            if (now - lastSpeedTick >= 400) {
+              const deltaMB = (totalBytes - lastBytes) / (1024 * 1024);
+              const deltaSec = (now - lastSpeedTick) / 1000;
+              setSpeedMBps(Number((deltaMB / deltaSec).toFixed(2)));
+              lastBytes = totalBytes;
+              lastSpeedTick = now;
+            }
+          }
+        };
+      };
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          addDoc(collection(db, "files", beamDocId, "receiverCandidates"), e.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await setDoc(beamRef, { answer: { type: answer.type, sdp: answer.sdp } }, { merge: true });
+
+      const unsubCandidates = onSnapshot(collection(db, "files", beamDocId, "senderCandidates"), (candSnap) => {
+        candSnap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+          }
+        });
+      });
+
+      const unsubRoom = onSnapshot(beamRef, (roomSnap) => {
+        if (!roomSnap.exists() && totalBytes < (data.fileSize || 1)) {
+          setStatus("error");
+          setErrorMsg("Sender disconnected before transfer finished.");
+        }
+      });
+
+      cleanupRef.current = () => {
+        unsubCandidates();
+        unsubRoom();
+      };
+    } catch (err: any) {
+      setStatus("error");
+      setErrorMsg("P2P connection failed: " + (err?.message || "Unknown error"));
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const progress =
+    meta && meta.fileSize > 0 ? Math.min(100, Math.round((receivedBytes / meta.fileSize) * 100)) : 0;
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[120] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md glass-frosted border border-slate-300 dark:border-white/20 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 animate-in zoom-in-95 duration-150"
+      >
+        <div className="w-full flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+            <ShieldCheck size={12} /> Receive P2P Beam
+          </span>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {status === "idle" ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              startReceive(codeInput);
+            }}
+            className="w-full flex flex-col gap-4"
+          >
+            <div className="space-y-1">
+              <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">Enter 6-Digit Beam Code</h3>
+              <p className="text-xs text-slate-600 dark:text-gray-400">
+                Stream any file directly from the sender without leaving your pad.
+              </p>
+            </div>
+            <input
+              type="text"
+              value={codeInput}
+              onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+              placeholder="e.g. K9M2X4"
+              maxLength={12}
+              autoFocus
+              className="w-full px-4 py-3 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 focus:border-slate-500 dark:focus:border-white/50 outline-none text-center font-mono text-xl font-extrabold tracking-[0.25em] uppercase text-slate-900 dark:text-white"
+            />
+            <button
+              type="submit"
+              disabled={!codeInput.trim()}
+              className="w-full py-3 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-40 transition-all"
+            >
+              <span>Connect &amp; Stream</span>
+              <ArrowRight size={14} />
+            </button>
+          </form>
+        ) : status === "error" ? (
+          <div className="w-full flex flex-col items-center gap-4 py-2">
+            <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+              <AlertTriangle size={26} className="text-red-500 dark:text-red-400" />
+            </div>
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Beam Unavailable</h3>
+              <p className="text-xs text-slate-600 dark:text-gray-400 mt-1">{errorMsg}</p>
+            </div>
+            <div className="w-full flex gap-2">
+              <button
+                onClick={resetConnection}
+                className="flex-1 py-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 text-xs font-bold text-slate-900 dark:text-white flex items-center justify-center gap-1.5"
+              >
+                <ArrowLeft size={13} /> Try Another Code
+              </button>
+              <button
+                onClick={onClose}
+                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs"
+              >
+                Return to Files
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="w-full flex flex-col items-center gap-4 py-1">
+            <div className="w-14 h-14 rounded-2xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-center">
+              {status === "completed" ? (
+                <CheckCircle2 size={28} className="text-emerald-600 dark:text-emerald-400" />
+              ) : status === "receiving" ? (
+                <Radio size={28} className="text-slate-900 dark:text-white animate-pulse" />
+              ) : (
+                <Loader2 size={26} className="animate-spin text-slate-900 dark:text-white" />
+              )}
+            </div>
+            <div className="w-full">
+              <p className="text-xs font-mono text-slate-500 dark:text-gray-400">CODE: {activeCode}</p>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white break-all mt-0.5">
+                {meta?.fileName || "Connecting to sender..."}
+              </h3>
+              {meta && (
+                <p className="text-xs font-mono text-slate-600 dark:text-gray-400 mt-1">
+                  {formatSize(receivedBytes)} / {formatSize(meta.fileSize)}
+                  {status === "receiving" && speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}
+                </p>
+              )}
+            </div>
+            <div className="w-full space-y-1.5">
+              <div className="w-full bg-slate-300/60 dark:bg-white/10 rounded-full h-2.5 overflow-hidden">
+                <div
+                  className="bg-slate-900 dark:bg-white h-full transition-all duration-150 rounded-full"
+                  style={{ width: `${Math.max(4, progress)}%` }}
+                />
+              </div>
+              <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400">
+                {status === "connecting" && "Establishing encrypted peer-to-peer tunnel..."}
+                {status === "receiving" && `${progress}% streamed directly`}
+                {status === "completed" && "100% Complete — Download started!"}
+              </p>
+            </div>
+            <div className="w-full flex gap-2">
+              {status === "completed" && downloadUrl && meta && (
+                <button
+                  onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <Download size={14} /> Download Again
+                </button>
+              )}
+              <button
+                onClick={onClose}
+                className="flex-1 py-2.5 rounded-xl glass-clear border border-slate-300 dark:border-white/15 font-bold text-xs text-slate-900 dark:text-white"
+              >
+                Return to Files
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

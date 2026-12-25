@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/useToast";
 import PromptModal from "@/components/ui/PromptModal";
 import { AudioPreviewPlayer, VideoPreviewPlayer } from "@/components/ui/MediaPreviewPlayer";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
+import P2PReceiveModal from "@/components/ui/P2PReceiveModal";
 import { FileListSkeleton, FileGridSkeleton } from "@/components/ui/Skeleton";
 import Tesseract from "tesseract.js";
 import JSZip from "jszip";
@@ -145,6 +146,7 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
     status: "waiting" | "streaming" | "completed" | "error";
     progress: number;
   } | null>(null);
+  const [showReceiveBeam, setShowReceiveBeam] = useState(false);
   const beamPcRef = useRef<RTCPeerConnection | null>(null);
   const beamCleanupRef = useRef<(() => void) | null>(null);
   const beamInputRef = useRef<HTMLInputElement>(null);
@@ -858,30 +860,44 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
 
       const channel = pc.createDataChannel("file-beam");
       channel.binaryType = "arraybuffer";
-      channel.bufferedAmountLowThreshold = 256 * 1024;
+      channel.bufferedAmountLowThreshold = 4 * 1024 * 1024;
 
       channel.onopen = async () => {
         setBeamSession((prev) => (prev ? { ...prev, status: "streaming", progress: 0 } : null));
-        const BEAM_CHUNK = 64 * 1024;
+        const SLAB_SIZE = 4 * 1024 * 1024;
+        const FRAME_SIZE = 128 * 1024;
+        const HIGH_WATER = 8 * 1024 * 1024;
         let offset = 0;
+        let lastUiTick = Date.now();
 
         while (offset < file.size) {
           if (channel.readyState !== "open") break;
-          if (channel.bufferedAmount > 1024 * 1024) {
-            await new Promise<void>((resolve) => {
-              const onLow = () => {
-                channel.removeEventListener("bufferedamountlow", onLow);
-                resolve();
-              };
-              channel.addEventListener("bufferedamountlow", onLow);
-            });
+          const slabEnd = Math.min(offset + SLAB_SIZE, file.size);
+          const slabBuf = await file.slice(offset, slabEnd).arrayBuffer();
+          const slabBytes = new Uint8Array(slabBuf);
+
+          for (let pos = 0; pos < slabBytes.byteLength; pos += FRAME_SIZE) {
+            if (channel.readyState !== "open") break;
+            if (channel.bufferedAmount > HIGH_WATER) {
+              await new Promise<void>((resolve) => {
+                const onLow = () => {
+                  channel.removeEventListener("bufferedamountlow", onLow);
+                  resolve();
+                };
+                channel.addEventListener("bufferedamountlow", onLow);
+              });
+            }
+            const frame = slabBytes.subarray(pos, Math.min(pos + FRAME_SIZE, slabBytes.byteLength));
+            channel.send(frame);
+            offset += frame.byteLength;
+
+            const now = Date.now();
+            if (now - lastUiTick >= 150) {
+              const pct = Math.min(100, Math.round((offset / file.size) * 100));
+              setBeamSession((prev) => (prev ? { ...prev, progress: pct } : null));
+              lastUiTick = now;
+            }
           }
-          const slice = file.slice(offset, Math.min(offset + BEAM_CHUNK, file.size));
-          const buf = await slice.arrayBuffer();
-          channel.send(buf);
-          offset += buf.byteLength;
-          const pct = Math.min(100, Math.round((offset / file.size) * 100));
-          setBeamSession((prev) => (prev ? { ...prev, progress: pct } : null));
         }
 
         if (channel.readyState === "open") {
@@ -1454,12 +1470,13 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
               {recordingVoice ? <StopIcon size={13} /> : <Mic size={13} />}
               {recordingVoice ? "Stop Voice" : "Voice Memo"}
             </button>
-            <a
-              href="/beam"
+            <button
+              type="button"
+              onClick={() => setShowReceiveBeam(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-gray-300 hover:text-foreground"
             >
               <Radio size={13} /> Receive P2P Code
-            </a>
+            </button>
           </div>
         </div>
       </div>
@@ -2467,6 +2484,8 @@ export default function PadFiles({ slug, isLocked }: { slug: string; isLocked: b
           </div>
         </div>
       )}
+
+      <P2PReceiveModal isOpen={showReceiveBeam} onClose={() => setShowReceiveBeam(false)} />
 
       {/* Live Camera Capture Modal */}
       {showWebcam && (

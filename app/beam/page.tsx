@@ -20,11 +20,12 @@ export default function BeamCodeEntryPage() {
     <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-6 font-sans relative">
       <div className="absolute top-4 left-4">
         <button
-          onClick={() => router.push("/")}
-          className="p-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15"
-          title="Back Home"
+          onClick={() => (window.history.length > 1 ? router.back() : router.push("/"))}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold"
+          title="Return"
         >
-          <ChevronLeft size={20} />
+          <ChevronLeft size={16} />
+          <span>Return</span>
         </button>
       </div>
       <div className="absolute top-4 right-4">

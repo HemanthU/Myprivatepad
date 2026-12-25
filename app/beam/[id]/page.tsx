@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   ShieldCheck,
+  ChevronLeft,
 } from "lucide-react";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -90,6 +91,7 @@ export default function P2PBeamReceiverPage() {
 
         let totalBytes = 0;
         let lastBytes = 0;
+        let lastUiTick = Date.now();
         let lastTick = Date.now();
         chunksRef.current = [];
 
@@ -99,12 +101,14 @@ export default function P2PBeamReceiverPage() {
 
           channel.onopen = () => {
             setStatus("receiving");
+            lastUiTick = Date.now();
             lastTick = Date.now();
           };
 
           channel.onmessage = (msgEvent) => {
             if (typeof msgEvent.data === "string") {
               if (msgEvent.data === "__EOF__") {
+                setReceivedBytes(totalBytes);
                 const blob = new Blob(chunksRef.current, {
                   type: data.fileType || "application/octet-stream",
                 });
@@ -117,9 +121,12 @@ export default function P2PBeamReceiverPage() {
             } else if (msgEvent.data instanceof ArrayBuffer) {
               chunksRef.current.push(msgEvent.data);
               totalBytes += msgEvent.data.byteLength;
-              setReceivedBytes(totalBytes);
 
               const now = Date.now();
+              if (now - lastUiTick >= 150) {
+                setReceivedBytes(totalBytes);
+                lastUiTick = now;
+              }
               if (now - lastTick >= 400) {
                 const deltaMB = (totalBytes - lastBytes) / (1024 * 1024);
                 const deltaSec = (now - lastTick) / 1000;
@@ -191,6 +198,16 @@ export default function P2PBeamReceiverPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-6 font-sans relative">
+      <div className="absolute top-4 left-4">
+        <button
+          onClick={() => (window.history.length > 1 ? router.back() : router.push("/"))}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold"
+          title="Return"
+        >
+          <ChevronLeft size={16} />
+          <span>Return</span>
+        </button>
+      </div>
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
@@ -208,10 +225,10 @@ export default function P2PBeamReceiverPage() {
               </p>
             </div>
             <button
-              onClick={() => router.push("/")}
+              onClick={() => (window.history.length > 1 ? router.back() : router.push("/"))}
               className="px-6 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs"
             >
-              Return Home
+              Return
             </button>
           </>
         ) : (
