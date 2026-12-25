@@ -294,6 +294,19 @@ export default function DropHubPage() {
           </div>
         ) : (
           <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col items-center text-center gap-5">
+            {/* PadX Logo + PADX DROP */}
+            <div className="flex flex-col items-center gap-2">
+              <img
+                src="/padx-logo.png"
+                alt="PadX"
+                className="h-10 w-auto rounded-xl object-contain border border-white/15 shadow-md"
+              />
+              <h1 className="text-sm font-black uppercase tracking-[0.28em] text-slate-800 dark:text-white/90">
+                PADX DROP
+              </h1>
+            </div>
+
+            {/* Send / Receive Switcher */}
             <div className="w-full flex rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15">
               <button
                 type="button"
@@ -304,7 +317,7 @@ export default function DropHubPage() {
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
                 }`}
               >
-                <UploadCloud size={14} /> Send / Upload
+                <UploadCloud size={14} /> Send
               </button>
               <button
                 type="button"
@@ -315,31 +328,12 @@ export default function DropHubPage() {
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
                 }`}
               >
-                <Radio size={14} /> Receive Code
+                <Radio size={14} /> Receive
               </button>
             </div>
 
-            <div className="relative">
-              <div className="w-16 h-16 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 flex items-center justify-center shadow-inner">
-                {mode === "send" ? <UploadCloud size={30} /> : <Radio size={30} />}
-              </div>
-              <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md">
-                <Zap size={12} />
-              </span>
-            </div>
-
             {mode === "receive" ? (
-              <form onSubmit={handleJoin} className="w-full flex flex-col gap-4">
-                <div className="space-y-1">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider">
-                    <ShieldCheck size={11} className="text-emerald-500" /> PadX Drop • WebRTC P2P
-                  </span>
-                  <h1 className="text-2xl font-extrabold tracking-tight">Receive P2P Drop</h1>
-                  <p className="text-xs text-slate-600 dark:text-gray-400">
-                    Enter the 6-character Drop code from the sender to stream any file directly.
-                  </p>
-                </div>
-
+              <form onSubmit={handleJoin} className="w-full flex flex-col gap-3.5">
                 <div className="w-full relative">
                   <input
                     type="text"
@@ -373,24 +367,14 @@ export default function DropHubPage() {
                 <button
                   type="submit"
                   disabled={!code.trim()}
-                  className="w-full py-3.5 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-40 transition-all shadow-lg"
+                  className="w-full py-3.5 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-40 transition-all shadow-lg"
                 >
-                  <span>Connect &amp; Stream File</span>
+                  <span>Connect</span>
                   <ArrowRight size={14} />
                 </button>
               </form>
             ) : (
-              <div className="w-full flex flex-col gap-4">
-                <div className="space-y-1">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-clear border border-slate-300 dark:border-white/15 text-[10px] font-bold uppercase tracking-wider">
-                    <ShieldCheck size={11} className="text-emerald-500" /> Unlimited Size • Zero Cloud
-                  </span>
-                  <h1 className="text-2xl font-extrabold tracking-tight">Send via P2P Drop</h1>
-                  <p className="text-xs text-slate-600 dark:text-gray-400">
-                    Pick 1 or multiple files to generate a 6-char Drop code &amp; QR receipt instantly.
-                  </p>
-                </div>
-
+              <div className="w-full flex flex-col gap-3.5">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -412,13 +396,10 @@ export default function DropHubPage() {
                     const list = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
                     if (list.length > 0) startSendDrop(list);
                   }}
-                  className="w-full py-8 px-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/25 glass-clear hover:glass-frosted transition-all flex flex-col items-center gap-2 cursor-pointer"
+                  className="w-full py-10 px-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/25 glass-clear hover:glass-frosted transition-all flex flex-col items-center gap-2.5 cursor-pointer"
                 >
-                  <UploadCloud size={26} className="text-slate-700 dark:text-gray-200" />
-                  <span className="text-xs font-bold">Tap to Pick or Drop Files Here</span>
-                  <span className="text-[11px] font-mono text-slate-500 dark:text-gray-400">
-                    Single file or multi-file batch • Unlimited size
-                  </span>
+                  <UploadCloud size={28} className="text-slate-700 dark:text-gray-200" />
+                  <span className="text-xs font-black uppercase tracking-widest">DROP FILES</span>
                 </button>
 
                 <div className="relative w-full">
@@ -429,20 +410,12 @@ export default function DropHubPage() {
                     maxLength={8}
                     value={dropPin}
                     onChange={(e) => setDropPin(e.target.value)}
-                    placeholder="Optional 4-digit PIN lock"
+                    placeholder="PIN (Optional)"
                     className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
                   />
                 </div>
               </div>
             )}
-
-            <div className="w-full pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-gray-400">
-              <span>E2E Encrypted</span>
-              <span>•</span>
-              <span>No Size Limit</span>
-              <span>•</span>
-              <span>Direct Transfer</span>
-            </div>
           </div>
         )}
       </div>

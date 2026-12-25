@@ -606,12 +606,17 @@ export default function NotePage() {
           >
             <ChevronLeft size={22} />
           </button>
-          <h1 
+          <button
             onClick={() => router.push("/")}
-            className="text-2xl font-extrabold cursor-pointer hover:opacity-80 transition-opacity flex items-center gap-2 tracking-tight text-foreground"
+            className="cursor-pointer hover:opacity-85 transition-opacity flex items-center"
+            title="PadX Home"
           >
-            PadX
-          </h1>
+            <img
+              src="/padx-logo.png"
+              alt="PadX"
+              className="h-8 w-auto rounded-xl object-contain border border-white/15 shadow-sm"
+            />
+          </button>
         </div>
         <div className="flex items-center gap-2.5 sm:gap-3.5">
           {activeUsers.length > 0 && (

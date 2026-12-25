@@ -235,17 +235,24 @@ export default function P2PDropReceiverPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-4 sm:p-6 font-sans relative overflow-y-auto">
-      <div className={`w-full max-w-md sm:max-w-lg flex items-center ${canReturn ? "justify-between" : "justify-end"} mb-4 pt-2`}>
-        {canReturn && (
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold"
-            title="Return"
-          >
-            <ChevronLeft size={16} />
-            <span>Return</span>
-          </button>
-        )}
+      <div className="w-full max-w-md sm:max-w-lg flex items-center justify-between mb-4 pt-2">
+        <div className="flex items-center gap-2.5">
+          {canReturn && (
+            <button
+              onClick={() => router.back()}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-xs font-semibold"
+              title="Return"
+            >
+              <ChevronLeft size={16} />
+              <span>Return</span>
+            </button>
+          )}
+          <img
+            src="/padx-logo.png"
+            alt="PadX"
+            className="h-7 w-auto rounded-lg object-contain border border-white/15 shadow-sm"
+          />
+        </div>
         <ThemeToggle />
       </div>
 
