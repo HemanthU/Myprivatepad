@@ -70,7 +70,6 @@ export default function PadFiles({
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
-  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
   const [windowDragActive, setWindowDragActive] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<"all" | "image" | "audio" | "video" | "document" | "archive">("all");
   const [previewLoading, setPreviewLoading] = useState<string | null>(null);
@@ -91,8 +90,6 @@ export default function PadFiles({
     try {
       const savedView = localStorage.getItem("padx_pref_files_view");
       if (savedView === "list" || savedView === "grid") setViewMode(savedView);
-      const savedDensity = localStorage.getItem("padx_pref_density");
-      if (savedDensity === "comfortable" || savedDensity === "compact") setDensity(savedDensity);
       const savedCompress = localStorage.getItem("padx_pref_compress_images");
       if (savedCompress !== null) setCompressImages(savedCompress === "true");
       const savedVault = localStorage.getItem("padx_pref_vault_mode");
@@ -116,10 +113,6 @@ export default function PadFiles({
   }, [viewMode]);
   useEffect(() => {
     if (!prefsLoadedRef.current) return;
-    try { localStorage.setItem("padx_pref_density", density); } catch {}
-  }, [density]);
-  useEffect(() => {
-    if (!prefsLoadedRef.current) return;
     try { localStorage.setItem("padx_pref_compress_images", String(compressImages)); } catch {}
   }, [compressImages]);
   useEffect(() => {
@@ -138,6 +131,8 @@ export default function PadFiles({
 
   // Share modal & Active Links Manager state
   const [shareTarget, setShareTarget] = useState<FileMetadata[] | null>(null);
+  const [shareLinkId, setShareLinkId] = useState<string | null>(null);
+  const [sharePrintKey, setSharePrintKey] = useState(0);
   const [shareExpiry, setShareExpiry] = useState<"10m" | "1h" | "24h" | "7d" | "never">("24h");
   const [shareMaxViews, setShareMaxViews] = useState<number | null>(1);
   const [sharePasscode, setSharePasscode] = useState("");
@@ -729,62 +724,69 @@ export default function PadFiles({
     await setDoc(doc(db, "files", file.fileId), { ...file, tags: updatedTags }, { merge: true });
   };
 
+  const syncShareLinkDoc = async (
+    id: string,
+    targetFiles: FileMetadata[],
+    expiry: "10m" | "1h" | "24h" | "7d" | "never",
+    maxViews: number | null,
+    passcode: string
+  ) => {
+    const now = Date.now();
+    const expiryMsMap: Record<string, number> = {
+      "10m": 10 * 60 * 1000,
+      "1h": 60 * 60 * 1000,
+      "24h": 24 * 60 * 60 * 1000,
+      "7d": 7 * 24 * 60 * 60 * 1000,
+    };
+    const expiresAt = expiry === "never" ? null : new Date(now + expiryMsMap[expiry]).toISOString();
+    const passcodeHash = passcode.trim() ? await hashPasscode(passcode) : null;
+    const isBundle = targetFiles.length > 1;
+
+    const linkDoc: SharedFileLink = {
+      id,
+      padId: slug,
+      fileId: isBundle ? undefined : targetFiles[0].fileId,
+      fileIds: isBundle ? targetFiles.map((f) => f.fileId) : undefined,
+      fileName: isBundle ? `${targetFiles.length} files bundle` : targetFiles[0].fileName,
+      createdAt: new Date(now).toISOString(),
+      expiresAt,
+      maxViews,
+      views: 0,
+      used: false,
+      revoked: false,
+      passcodeHash,
+    };
+
+    const cleanDoc = Object.fromEntries(
+      Object.entries(linkDoc).filter(([, v]) => v !== undefined)
+    );
+    await setDoc(doc(db, "oneTimeFileLinks", id), cleanDoc, { merge: true });
+  };
+
   const openShareModal = (targetFiles: FileMetadata[]) => {
+    const id = Math.random().toString(36).substring(2, 11);
+    const url = `${window.location.origin}/file/${id}`;
     setShareTarget(targetFiles);
+    setShareLinkId(id);
     setShareExpiry("24h");
     setShareMaxViews(1);
     setSharePasscode("");
-    setGeneratedShareUrl(null);
+    setGeneratedShareUrl(url);
+    setSharePrintKey((prev) => prev + 1);
+    syncShareLinkDoc(id, targetFiles, "24h", 1, "").catch(() => {});
   };
 
-  const handleCreateShareLink = async () => {
-    if (!shareTarget || shareTarget.length === 0) return;
-    setCreatingShareLink(true);
+  const updateLiveShareOption = async (
+    nextExpiry: "10m" | "1h" | "24h" | "7d" | "never",
+    nextMaxViews: number | null,
+    nextPasscode: string
+  ) => {
+    if (!shareTarget || !shareLinkId) return;
+    setSharePrintKey((prev) => prev + 1);
     try {
-      const id = Math.random().toString(36).substring(2, 11);
-      const now = Date.now();
-      const expiryMsMap: Record<string, number> = {
-        "10m": 10 * 60 * 1000,
-        "1h": 60 * 60 * 1000,
-        "24h": 24 * 60 * 60 * 1000,
-        "7d": 7 * 24 * 60 * 60 * 1000,
-      };
-      const expiresAt =
-        shareExpiry === "never" ? null : new Date(now + expiryMsMap[shareExpiry]).toISOString();
-      const passcodeHash = sharePasscode.trim() ? await hashPasscode(sharePasscode) : null;
-
-      const isBundle = shareTarget.length > 1;
-      const linkDoc: SharedFileLink = {
-        id,
-        padId: slug,
-        fileId: isBundle ? undefined : shareTarget[0].fileId,
-        fileIds: isBundle ? shareTarget.map((f) => f.fileId) : undefined,
-        fileName: isBundle
-          ? `${shareTarget.length} files bundle`
-          : shareTarget[0].fileName,
-        createdAt: new Date(now).toISOString(),
-        expiresAt,
-        maxViews: shareMaxViews,
-        views: 0,
-        used: false,
-        revoked: false,
-        passcodeHash,
-      };
-
-      // Strip undefined fields for Firestore
-      const cleanDoc = Object.fromEntries(
-        Object.entries(linkDoc).filter(([, v]) => v !== undefined)
-      );
-      await setDoc(doc(db, "oneTimeFileLinks", id), cleanDoc);
-
-      const url = `${window.location.origin}/file/${id}`;
-      setGeneratedShareUrl(url);
-      navigator.clipboard.writeText(url).catch(() => {});
-      toast("Share link created & copied!", "success");
-    } catch (e: any) {
-      toast("Failed to create share link: " + (e?.message || "Unknown error"), "error");
-    } finally {
-      setCreatingShareLink(false);
+      await syncShareLinkDoc(shareLinkId, shareTarget, nextExpiry, nextMaxViews, nextPasscode);
+    } catch {
+      toast("Failed to update share rules", "error");
     }
   };
 
@@ -1160,7 +1162,7 @@ export default function PadFiles({
   const FileListRow = ({ f }: { f: FileMetadata }) => {
     const category = getFileCategory(f.fileType, f.fileName);
     const isSelected = selectedFileIds.includes(f.fileId);
-    const isCompact = density === "compact";
+    const isCompact = true;
     return (
       <div
         onClick={() => selectionMode && toggleFileSelection(f.fileId)}
@@ -1751,16 +1753,6 @@ export default function PadFiles({
                 {formatSize(totalStorageBytes)} • {files.length} {files.length === 1 ? "file" : "files"}
               </span>
 
-              {viewMode === "list" && (
-                <button
-                  onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
-                  className="px-2.5 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/10 text-[11px] font-semibold text-slate-600 dark:text-gray-300 hover:text-foreground transition-all"
-                  title="Toggle Row Density (Compact / Comfortable)"
-                >
-                  {density === "compact" ? "Compact" : "Comfortable"}
-                </button>
-              )}
-
               <div className="flex items-center gap-1 glass-clear p-1 rounded-xl border border-slate-300/70 dark:border-white/10">
                 <button
                   onClick={() => setViewMode("list")}
@@ -2141,184 +2133,142 @@ export default function PadFiles({
         </div>
       )}
 
-      {/* Smart Share Modal */}
-      {shareTarget && (
-        <div className="fixed inset-0 z-[110] bg-slate-900/40 dark:bg-black/80 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md glass-frosted rounded-3xl p-6 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl glass-clear border border-slate-300/70 dark:border-white/15">
-                  <Share2 size={18} className="text-slate-900 dark:text-white" />
+      {/* Smart Share Modal (2 Compact Bars Above + Live Thermal Receipt Below) */}
+      {shareTarget && generatedShareUrl && (
+        <div
+          onClick={() => setShareTarget(null)}
+          className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-xl flex items-center justify-center p-4 animate-in fade-in duration-150 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-2.5 relative animate-in zoom-in-95 duration-150 text-white my-auto"
+          >
+            {/* Bar 1: Expiry + View Limit Pills + Close */}
+            <div className="w-full flex items-center gap-2">
+              <div className="flex-1 flex flex-wrap items-center justify-between gap-1.5 bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-1.5">
+                <div className="flex items-center gap-0.5">
+                  {(["10m", "1h", "24h", "7d", "never"] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => {
+                        setShareExpiry(opt);
+                        updateLiveShareOption(opt, shareMaxViews, sharePasscode);
+                      }}
+                      className={`px-2 py-1 rounded-xl text-[11px] font-bold transition-all ${
+                        shareExpiry === opt
+                          ? "bg-white text-black shadow-sm"
+                          : "text-gray-300 hover:text-white"
+                      }`}
+                      title={`Expire: ${opt}`}
+                    >
+                      {opt === "never" ? "∞" : opt}
+                    </button>
+                  ))}
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    {shareTarget.length > 1 ? `Share ${shareTarget.length} Files` : "Share File"}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-gray-400 truncate max-w-[210px]">
-                    {shareTarget.length > 1
-                      ? shareTarget.map((f) => f.fileName).join(", ")
-                      : shareTarget[0].fileName}
-                  </p>
+                <span className="h-4 w-px bg-white/15 hidden sm:block" />
+                <div className="flex items-center gap-0.5">
+                  {[
+                    { label: "1x", value: 1 },
+                    { label: "5x", value: 5 },
+                    { label: "10x", value: 10 },
+                    { label: "∞", value: null },
+                  ].map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => {
+                        setShareMaxViews(opt.value);
+                        updateLiveShareOption(shareExpiry, opt.value, sharePasscode);
+                      }}
+                      className={`px-2 py-1 rounded-xl text-[11px] font-bold transition-all ${
+                        shareMaxViews === opt.value
+                          ? "bg-white text-black shadow-sm"
+                          : "text-gray-300 hover:text-white"
+                      }`}
+                      title={opt.value === null ? "Unlimited views" : `${opt.value} view(s)`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-gray-400 border border-slate-300 dark:border-white/15">Esc</kbd>
-                <button
-                  onClick={() => setShareTarget(null)}
-                  className="p-1.5 rounded-full glass-clear hover:glass-frosted text-slate-500 hover:text-slate-900 dark:text-gray-400 dark:hover:text-white transition-colors"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+              <button
+                onClick={() => setShareTarget(null)}
+                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-white border border-white/15 shrink-0"
+                title="Close (Esc)"
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            {!generatedShareUrl ? (
-              <>
-                {/* Expiry Selector */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
-                    <Clock size={12} /> Link Expiration
-                  </label>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {(["10m", "1h", "24h", "7d", "never"] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setShareExpiry(opt)}
-                        className={`py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                          shareExpiry === opt
-                            ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-black dark:border-white"
-                            : "glass-clear border-slate-300 dark:border-white/15 text-slate-700 dark:text-gray-300 hover:text-slate-900 dark:hover:text-white"
-                        }`}
-                      >
-                        {opt === "never" ? "Never" : opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* View Limit Selector */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
-                    <Eye size={12} /> View / Download Limit
-                  </label>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[
-                      { label: "1 (Burn)", value: 1 },
-                      { label: "5 Views", value: 5 },
-                      { label: "10 Views", value: 10 },
-                      { label: "Unlimited", value: null },
-                    ].map((opt) => (
-                      <button
-                        key={String(opt.value)}
-                        type="button"
-                        onClick={() => setShareMaxViews(opt.value)}
-                        className={`py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                          shareMaxViews === opt.value
-                            ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-black dark:border-white"
-                            : "glass-clear border-slate-300 dark:border-white/15 text-slate-700 dark:text-gray-300 hover:text-slate-900 dark:hover:text-white"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Optional Passcode */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-gray-300 flex items-center gap-1.5">
-                    <Lock size={12} /> Passcode Protection (Optional)
-                  </label>
-                  <input
-                    type="password"
-                    value={sharePasscode}
-                    onChange={(e) => setSharePasscode(e.target.value)}
-                    placeholder="Leave empty for no passcode"
-                    className="w-full px-3.5 py-2 rounded-xl glass-clear border border-slate-300 dark:border-white/15 focus:border-slate-500 dark:focus:border-white/40 outline-none text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-gray-500"
-                  />
-                </div>
-
-                <div className="flex flex-col gap-2 pt-1">
-                  <button
-                    onClick={handleCreateShareLink}
-                    disabled={creatingShareLink}
-                    className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:hover:bg-gray-200 dark:text-black font-bold text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    {creatingShareLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
-                    Create & Copy Share Link
-                  </button>
-                  {canNativeShare && shareTarget.length === 1 && (
-                    <button
-                      onClick={() =>
-                        handleNativeShare(
-                          window.location.href,
-                          shareTarget[0].fileName,
-                          shareTarget[0]
-                        )
-                      }
-                      className="w-full py-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-xs transition-all flex items-center justify-center gap-2"
-                    >
-                      <Share2 size={14} /> Share File Directly via App...
-                    </button>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="w-full flex flex-col items-center gap-3 pt-1">
-                {/* Row 1: Action Buttons */}
-                <div className="w-full flex items-center gap-2">
-                  {canNativeShare && (
-                    <button
-                      onClick={() =>
-                        handleNativeShare(
-                          generatedShareUrl,
-                          shareTarget.length > 1 ? `${shareTarget.length} files` : shareTarget[0].fileName
-                        )
-                      }
-                      className="flex-1 py-2 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-semibold text-xs flex items-center justify-center gap-1.5"
-                    >
-                      <Share2 size={14} /> Share via App...
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setShareTarget(null)}
-                    className="flex-1 py-2 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs"
-                  >
-                    Done
-                  </button>
-                </div>
-
-                {/* Row 2: Share URL Copy Bar */}
-                <div className="w-full relative">
-                  <input
-                    readOnly
-                    value={generatedShareUrl}
-                    className="w-full bg-slate-100 dark:bg-white/10 border border-slate-300 dark:border-white/20 rounded-2xl py-2.5 px-4 text-xs font-mono text-slate-900 dark:text-white outline-none pr-12"
-                  />
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(generatedShareUrl);
-                      toast("Copied link!", "success");
-                    }}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black flex items-center justify-center"
-                    title="Copy Share URL"
-                  >
-                    <Copy size={14} />
-                  </button>
-                </div>
-
-                {/* Full-Width Max Thermal Receipt */}
-                <ThermalReceipt
-                  title="*** PADX SHARE ***"
-                  subtitle={shareTarget.length > 1 ? `${shareTarget.length} Files Bundle` : shareTarget[0].fileName}
-                  meta={shareTarget.length === 1 ? formatSize(shareTarget[0].fileSize) : undefined}
-                  qrValue={generatedShareUrl}
-                  qrSize={210}
-                  scanInstruction="POINT CAMERA TO OPEN"
+            {/* Bar 2: Optional Passcode + Live Share URL + Copy / Native Share */}
+            <div className="w-full flex items-center gap-2">
+              <div className="relative w-28 sm:w-32 shrink-0">
+                <Lock size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="password"
+                  value={sharePasscode}
+                  onChange={(e) => setSharePasscode(e.target.value)}
+                  onBlur={() => updateLiveShareOption(shareExpiry, shareMaxViews, sharePasscode)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      updateLiveShareOption(shareExpiry, shareMaxViews, sharePasscode);
+                      toast("Passcode applied to link!", "success");
+                    }
+                  }}
+                  placeholder="Passcode"
+                  className="w-full bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl py-2.5 pl-8 pr-2.5 text-xs text-white placeholder:text-gray-400 outline-none focus:border-white/40"
                 />
               </div>
-            )}
+              <div className="flex-1 relative min-w-0">
+                <input
+                  readOnly
+                  value={generatedShareUrl}
+                  className="w-full bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl py-2.5 px-3.5 text-xs font-mono text-white outline-none pr-11"
+                />
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(generatedShareUrl);
+                    toast("Copied share link!", "success");
+                  }}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-xl bg-white text-black hover:bg-gray-200 transition-all shadow-md active:scale-95 flex items-center justify-center"
+                  title="Copy Share URL"
+                >
+                  <Copy size={14} />
+                </button>
+              </div>
+              {canNativeShare && (
+                <button
+                  onClick={() =>
+                    handleNativeShare(
+                      generatedShareUrl,
+                      shareTarget.length > 1 ? `${shareTarget.length} files` : shareTarget[0].fileName
+                    )
+                  }
+                  className="p-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-white shrink-0 transition-all"
+                  title="Share via App..."
+                >
+                  <Share2 size={16} />
+                </button>
+              )}
+            </div>
+
+            {/* Full-Width Live Thermal Receipt */}
+            <ThermalReceipt
+              title="*** PADX SHARE ***"
+              subtitle={shareTarget.length > 1 ? `${shareTarget.length} Files Bundle` : shareTarget[0].fileName}
+              meta={shareTarget.length === 1 ? formatSize(shareTarget[0].fileSize) : undefined}
+              statusLabel="RULES:"
+              statusValue={`${shareMaxViews === null ? "∞" : `${shareMaxViews}X`} • ${
+                shareExpiry === "never" ? "NO EXP" : shareExpiry.toUpperCase()
+              }${sharePasscode.trim() ? " • LOCKED" : ""}`}
+              qrValue={generatedShareUrl}
+              qrSize={220}
+              scanInstruction="POINT CAMERA TO OPEN"
+              printKey={sharePrintKey}
+            />
           </div>
         </div>
       )}
