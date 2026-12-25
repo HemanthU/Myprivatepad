@@ -148,14 +148,37 @@ export default function ShareModal({ slug, isOpen, onClose }: ShareModalProps) {
             {/* Scan Instruction */}
             <div className="w-full text-center border-t border-dashed border-slate-300 pt-2">
               <p className="text-[11px] font-extrabold tracking-wider uppercase text-slate-800">POINT CAMERA TO OPEN</p>
-              <p className="text-[10px] font-bold tracking-widest text-slate-500 mt-0.5">HEMU</p>
+              <p className="text-[9px] text-slate-400 mt-0.5">ENCRYPTED VIA WEBRTC</p>
             </div>
 
-            {/* Simulated Thermal Barcode */}
-            <div className="flex items-center justify-center gap-[2px] h-6 w-48 mt-2.5 opacity-65">
-              {[2, 1, 3, 1, 2, 4, 1, 3, 2, 1, 4, 2, 1, 3, 2, 4, 1, 2, 3, 1, 4, 2].map((w, idx) => (
-                <div key={idx} className="bg-slate-900 h-full" style={{ width: `${w}px` }} />
-              ))}
+            {/* Code-39 Barcode Encoding *HEMU* */}
+            <div className="flex flex-col items-center mt-2.5">
+              <div className="flex items-stretch justify-center h-7 opacity-80" aria-label="Barcode HEMU">
+                {[
+                  // * H E M U * (Code-39: 1=wide, 0=narrow; even idx = bar, odd idx = space)
+                  "010010100",
+                  "100011000",
+                  "100010100",
+                  "101000010",
+                  "110000001",
+                  "010010100",
+                ].map((pattern, cIdx) => (
+                  <div key={cIdx} className="flex items-stretch mr-[1.5px] last:mr-0">
+                    {pattern.split("").map((bit, bIdx) => {
+                      const isBar = bIdx % 2 === 0;
+                      const width = bit === "1" ? 3 : 1;
+                      return (
+                        <div
+                          key={bIdx}
+                          className={isBar ? "bg-slate-900 h-full" : "bg-transparent h-full"}
+                          style={{ width: `${width}px` }}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+              <p className="text-[9px] font-bold tracking-[0.45em] text-slate-600 mt-1 pl-[0.45em]">HEMU</p>
             </div>
           </div>
         </div>
