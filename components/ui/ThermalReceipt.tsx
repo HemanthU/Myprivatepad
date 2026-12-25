@@ -20,7 +20,7 @@ interface ThermalReceiptProps {
 }
 
 /** Shared thermal printer slot + white receipt with QR code and HEMU barcode art. */
-export default function ThermalReceipt({
+const ThermalReceipt = React.memo(function ThermalReceipt({
   title,
   subtitle,
   meta,
@@ -71,12 +71,12 @@ export default function ThermalReceipt({
           />
         </div>
 
-        {/* Optional Live Progress (for P2P Beam) */}
+        {/* Optional Live Progress (for P2P Drop) */}
         {progress && (
           <div className="w-full space-y-1.5 mb-3">
             <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
               <div
-                className="bg-slate-900 h-full transition-all duration-150 rounded-full"
+                className="bg-slate-900 h-full rounded-full"
                 style={{ width: `${Math.max(4, progress.percent)}%` }}
               />
             </div>
@@ -167,4 +167,6 @@ export default function ThermalReceipt({
       </div>
     </div>
   );
-}
+});
+
+export default ThermalReceipt;

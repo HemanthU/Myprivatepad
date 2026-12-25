@@ -6,6 +6,7 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import { PageCardSkeleton } from "@/components/ui/Skeleton";
+import { decryptText } from "@/lib/clientCrypto";
 
 export default function OneTimeUrlPage() {
   const params = useParams();
@@ -40,14 +41,28 @@ export default function OneTimeUrlPage() {
         // Mark as used immediately to prevent multiple access
         await setDoc(linkRef, { ...linkData, used: true, usedAt: new Date().toISOString() });
 
-        // Fetch pad content
+        // Fetch pad content (or Zero-Knowledge #fragment encrypted payload)
         setPadName(linkData.padName);
-        const noteSnap = await getDoc(doc(db, "notes", linkData.padName));
-        
-        if (noteSnap.exists()) {
-          setContent(noteSnap.data().content || "");
+        if (linkData.zkEncrypted) {
+          const zkKey = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "") : "";
+          if (!zkKey) {
+            setError("Missing Zero-Knowledge decryption key in URL (#fragment).");
+            setLoading(false);
+            return;
+          }
+          try {
+            const decrypted = await decryptText(linkData.zkEncrypted, zkKey);
+            setContent(decrypted);
+          } catch {
+            setError("Invalid Zero-Knowledge decryption key.");
+          }
         } else {
-          setContent("Pad is empty or does not exist.");
+          const noteSnap = await getDoc(doc(db, "notes", linkData.padName));
+          if (noteSnap.exists()) {
+            setContent(noteSnap.data().content || "");
+          } else {
+            setContent("Pad is empty or does not exist.");
+          }
         }
         
         setLoading(false);

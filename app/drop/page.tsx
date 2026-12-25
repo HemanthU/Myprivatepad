@@ -7,7 +7,7 @@ import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import QrScannerModal from "@/components/ui/QrScannerModal";
-import { formatSize, hashPasscode } from "@/lib/fileUtils";
+import { formatSize, hashPasscode, DROP_ICE_SERVERS } from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
 import JSZip from "jszip";
 import {
@@ -23,13 +23,6 @@ import {
   Lock,
   QrCode,
 } from "lucide-react";
-
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
 
 export default function DropHubPage() {
   const router = useRouter();
@@ -93,7 +86,7 @@ export default function DropHubPage() {
     setDropSession({ id: dropId, file: fileToSend, url: dropUrl, status: "waiting", progress: 0 });
 
     try {
-      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       dropPcRef.current = pc;
 
       const channel = pc.createDataChannel("file-beam");
@@ -129,7 +122,7 @@ export default function DropHubPage() {
             offset += frame.byteLength;
 
             const now = Date.now();
-            if (now - lastUiTick >= 150) {
+            if (now - lastUiTick >= 250) {
               const pct = Math.min(100, Math.round((offset / fileToSend.size) * 100));
               setDropSession((prev) => (prev ? { ...prev, progress: pct } : null));
               lastUiTick = now;

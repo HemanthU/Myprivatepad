@@ -978,6 +978,43 @@ export default function NotePage() {
                       }
                       return;
                     }
+                    if (activeLanguage === "javascript") {
+                      setRunningCode(true);
+                      const workerSrc = `
+                        const logs = [];
+                        const fmt = (a) => typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a);
+                        console.log = (...args) => logs.push(args.map(fmt).join(' '));
+                        console.warn = (...args) => logs.push('[warn] ' + args.map(fmt).join(' '));
+                        console.error = (...args) => logs.push('[error] ' + args.map(fmt).join(' '));
+                        self.onmessage = (e) => {
+                          try {
+                            const fn = new Function(e.data);
+                            const res = fn();
+                            if (res !== undefined) logs.push(fmt(res));
+                            self.postMessage({ ok: true, out: logs.join('\\n') || '(No output)' });
+                          } catch (err) {
+                            self.postMessage({ ok: false, out: (err && err.stack) || String(err) });
+                          }
+                        };
+                      `;
+                      const blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: "application/javascript" }));
+                      const worker = new Worker(blobUrl);
+                      const timer = setTimeout(() => {
+                        worker.terminate();
+                        URL.revokeObjectURL(blobUrl);
+                        setCodeOutput({ text: "Execution timed out (3s limit)", error: true });
+                        setRunningCode(false);
+                      }, 3000);
+                      worker.onmessage = (ev) => {
+                        clearTimeout(timer);
+                        worker.terminate();
+                        URL.revokeObjectURL(blobUrl);
+                        setCodeOutput({ text: ev.data.out, error: !ev.data.ok });
+                        setRunningCode(false);
+                      };
+                      worker.postMessage(localText);
+                      return;
+                    }
                     setRunningCode(true);
                     try {
                       const res = await fetch("/api/execute", {
@@ -1157,7 +1194,7 @@ export default function NotePage() {
         </div>
       )}
 
-      <ShareModal slug={slug} isOpen={isShareModalOpen} onClose={() => setIsShareModalOpen(false)} />
+      <ShareModal slug={slug} content={localText} isOpen={isShareModalOpen} onClose={() => setIsShareModalOpen(false)} />
       <SecurityModal slug={slug} isOpen={isSecurityModalOpen} onClose={() => setIsSecurityModalOpen(false)} />
       <ExportModal slug={slug} content={localText} metadata={settingsData} isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} />
     </div>

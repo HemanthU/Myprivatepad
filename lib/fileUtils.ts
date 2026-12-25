@@ -8,6 +8,34 @@ export const MAX_FILE_SIZE = 200 * 1024 * 1024;
 // 24 hours retention for Recently Deleted bin
 export const TRASH_RETENTION_MS = 24 * 60 * 60 * 1000;
 
+/** WebRTC ICE configuration with STUN + TURN relay fallback for strict NAT/Wi-Fi */
+export const DROP_ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    ...(process.env.NEXT_PUBLIC_TURN_URL
+      ? [
+          {
+            urls: process.env.NEXT_PUBLIC_TURN_URL,
+            username: process.env.NEXT_PUBLIC_TURN_USER || "",
+            credential: process.env.NEXT_PUBLIC_TURN_CRED || "",
+          },
+        ]
+      : [
+          {
+            urls: "turn:openrelay.metered.ca:80",
+            username: "openrelayproject",
+            credential: "openrelayproject",
+          },
+          {
+            urls: "turn:openrelay.metered.ca:443?transport=tcp",
+            username: "openrelayproject",
+            credential: "openrelayproject",
+          },
+        ]),
+  ],
+};
+
 export type StorageProvider =
   | "firestore-inline"
   | "firestore-chunked"

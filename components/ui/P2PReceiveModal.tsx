@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { formatSize, formatEta, hashPasscode, triggerBrowserDownload } from "@/lib/fileUtils";
+import { formatSize, formatEta, hashPasscode, triggerBrowserDownload, DROP_ICE_SERVERS } from "@/lib/fileUtils";
 import QrScannerModal from "./QrScannerModal";
 import {
   Radio,
@@ -19,13 +19,6 @@ import {
   UploadCloud,
   QrCode,
 } from "lucide-react";
-
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
 
 interface P2PReceiveModalProps {
   isOpen: boolean;
@@ -92,7 +85,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
     setStatus("connecting");
     try {
       const beamRef = doc(db, "files", beamDocId);
-      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       pcRef.current = pc;
 
       let totalBytes = 0;
@@ -129,7 +122,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
             totalBytes += msgEvent.data.byteLength;
 
             const now = Date.now();
-            if (now - lastUiTick >= 150) {
+            if (now - lastUiTick >= 250) {
               setReceivedBytes(totalBytes);
               lastUiTick = now;
             }
@@ -404,7 +397,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
             <div className="w-full space-y-1.5">
               <div className="w-full bg-slate-300/60 dark:bg-white/10 rounded-full h-2.5 overflow-hidden">
                 <div
-                  className="bg-slate-900 dark:bg-white h-full transition-all duration-150 rounded-full"
+                  className="bg-slate-900 dark:bg-white h-full rounded-full"
                   style={{ width: `${Math.max(4, progress)}%` }}
                 />
               </div>

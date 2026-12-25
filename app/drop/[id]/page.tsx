@@ -13,7 +13,7 @@ import {
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
-import { formatSize, formatEta, hashPasscode, triggerBrowserDownload } from "@/lib/fileUtils";
+import { formatSize, formatEta, hashPasscode, triggerBrowserDownload, DROP_ICE_SERVERS } from "@/lib/fileUtils";
 import {
   Radio,
   Download,
@@ -23,13 +23,6 @@ import {
   ChevronLeft,
   Lock,
 } from "lucide-react";
-
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
 
 export default function P2PDropReceiverPage() {
   const params = useParams();
@@ -62,7 +55,7 @@ export default function P2PDropReceiverPage() {
     setStatus("connecting");
     try {
       const dropRef = doc(db, "files", dropDocId);
-      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       pcRef.current = pc;
 
       let totalBytes = 0;
@@ -99,7 +92,7 @@ export default function P2PDropReceiverPage() {
             totalBytes += msgEvent.data.byteLength;
 
             const now = Date.now();
-            if (now - lastUiTick >= 150) {
+            if (now - lastUiTick >= 250) {
               setReceivedBytes(totalBytes);
               lastUiTick = now;
             }

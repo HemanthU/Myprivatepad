@@ -37,6 +37,7 @@ import {
   compressImageFile,
   uploadToExternalStorage,
   runPool,
+  DROP_ICE_SERVERS,
 } from "@/lib/fileUtils";
 
 export default function PadFiles({
@@ -967,12 +968,7 @@ export default function PadFiles({
     setBeamSession({ id: beamId, file, url: beamUrl, status: "waiting", progress: 0 });
 
     try {
-      const pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-        ],
-      });
+      const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       beamPcRef.current = pc;
 
       const channel = pc.createDataChannel("file-beam");
@@ -1009,7 +1005,7 @@ export default function PadFiles({
             offset += frame.byteLength;
 
             const now = Date.now();
-            if (now - lastUiTick >= 150) {
+            if (now - lastUiTick >= 250) {
               const pct = Math.min(100, Math.round((offset / file.size) * 100));
               setBeamSession((prev) => (prev ? { ...prev, progress: pct } : null));
               lastUiTick = now;
