@@ -47,8 +47,13 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
     root.style.setProperty("--app-font-size", `${fontSize}px`);
     root.style.setProperty("--app-line-height", `${lineHeight}`);
     root.style.setProperty("--app-letter-spacing", `${letterSpacing}px`);
+    if (wallpaper) {
+      root.classList.add("has-wallpaper");
+    } else {
+      root.classList.remove("has-wallpaper");
+    }
 
-  }, [mounted, theme, accentColor, glassmorphism, glassBlur, glassOpacity, writingFont, codeFont, fontSize, lineHeight, letterSpacing]);
+  }, [mounted, theme, accentColor, glassmorphism, glassBlur, glassOpacity, wallpaper, writingFont, codeFont, fontSize, lineHeight, letterSpacing]);
 
   if (!mounted) return <>{children}</>;
 
@@ -57,7 +62,7 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
       {/* Optional Wallpaper Layer */}
       {wallpaper && (
         <div 
-          className="fixed inset-0 z-[-2] w-full h-full bg-cover bg-center bg-no-repeat transition-all duration-500"
+          className="fixed inset-0 z-0 pointer-events-none w-full h-full bg-cover bg-center bg-no-repeat transition-all duration-500"
           style={{ 
             backgroundImage: `url(${wallpaper})`,
             filter: `blur(${wallpaperBlur}px) brightness(${wallpaperBrightness}%)`,
@@ -65,7 +70,7 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
           }}
         />
       )}
-      {children}
+      <div className="relative z-[1]">{children}</div>
     </>
   );
 }

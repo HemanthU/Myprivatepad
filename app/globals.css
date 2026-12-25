@@ -543,6 +543,15 @@ html.dark .glass-frosted, .glass-frosted {
   background: transparent !important;
 }
 
+html.dark.has-wallpaper .bg-background,
+html[data-theme="dark"].has-wallpaper .bg-background {
+  background-color: rgba(5, 7, 14, 0.72) !important;
+}
+
+html.has-wallpaper:not(.dark):not([data-theme="dark"]):not([data-theme="amoled"]) .bg-background {
+  background-color: rgba(248, 250, 252, 0.80) !important;
+}
+
 /* Smooth glassmorphic skeleton shimmer */
 @keyframes skeletonShimmer {
   0% {

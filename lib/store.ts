@@ -59,10 +59,10 @@ export const useAppStore = create<AppSettings>()(
       glassBlur: 16,
       glassOpacity: 0.65,
       
-      wallpaper: null,
-      wallpaperBlur: 0,
-      wallpaperOpacity: 100,
-      wallpaperBrightness: 100,
+      wallpaper: '/bg-padx.jpg',
+      wallpaperBlur: 2,
+      wallpaperOpacity: 45,
+      wallpaperBrightness: 85,
 
       writingFont: 'Inter',
       codeFont: 'JetBrains Mono',
@@ -88,15 +88,19 @@ export const useAppStore = create<AppSettings>()(
     }),
     {
       name: 'padx-settings',
-      version: 3,
+      version: 4,
       migrate: (persistedState: any, version: number) => {
-        if (version < 3 || !persistedState) {
+        if (version < 4 || !persistedState) {
           return {
             ...persistedState,
             editorTheme: persistedState?.editorTheme || 'dark',
             accentColor: '#ffffff',
             fontSize: 20,
             lineHeight: 1.65,
+            wallpaper: persistedState?.wallpaper ?? '/bg-padx.jpg',
+            wallpaperBlur: persistedState?.wallpaper ? persistedState.wallpaperBlur : 2,
+            wallpaperOpacity: persistedState?.wallpaper ? persistedState.wallpaperOpacity : 45,
+            wallpaperBrightness: persistedState?.wallpaper ? persistedState.wallpaperBrightness : 85,
           };
         }
         return persistedState;
