@@ -8,6 +8,8 @@ import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import QrScannerModal from "@/components/ui/QrScannerModal";
 import PadXLogo from "@/components/ui/PadXLogo";
+import DropNetworkPanel from "@/components/ui/DropNetworkPanel";
+import { getOrCreateLocalDevice } from "@/lib/dropDevices";
 import {
   formatSize,
   hashPasscode,
@@ -31,18 +33,31 @@ import {
   FolderUp,
   Pause,
   Play,
+  Laptop,
+  Users,
 } from "lucide-react";
 
 export default function DropHubPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const [mode, setMode] = useState<"receive" | "send">("receive");
+  const [mode, setMode] = useState<"receive" | "send" | "devices" | "rooms">("receive");
   const [code, setCode] = useState("");
   const [dropPin, setDropPin] = useState("");
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [canReturn, setCanReturn] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [netDiag, setNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
+  const [localDevice, setLocalDevice] = useState<{ deviceId: string; deviceName: string }>({
+    deviceId: "",
+    deviceName: "PadX Device",
+  });
+  const [incomingDrop, setIncomingDrop] = useState<{
+    code: string;
+    fromName: string;
+    fileName: string;
+  } | null>(null);
+  const [initialPairCode, setInitialPairCode] = useState<string | null>(null);
+  const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const pausedRef = useRef(false);
@@ -61,11 +76,60 @@ export default function DropHubPage() {
 
   useEffect(() => {
     setCanReturn(typeof window !== "undefined" && window.history.length > 1);
+    const dev = getOrCreateLocalDevice();
+    setLocalDevice(dev);
+
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const pairParam = params.get("pair");
+      const roomParam = params.get("room");
+      if (pairParam) {
+        setInitialPairCode(pairParam);
+        setMode("devices");
+      } else if (roomParam) {
+        setInitialRoomCode(roomParam);
+        setMode("rooms");
+      }
+    }
+
     return () => {
       dropCleanupRef.current?.();
       dropPcRef.current?.close();
     };
   }, []);
+
+  // Device online heartbeat & incoming drop listener
+  useEffect(() => {
+    if (!localDevice.deviceId) return;
+    const devRef = doc(db, "padSettings", `drop_device_${localDevice.deviceId}`);
+    const beat = () => {
+      setDoc(
+        devRef,
+        {
+          deviceId: localDevice.deviceId,
+          deviceName: localDevice.deviceName,
+          lastSeen: new Date().toISOString(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    };
+    beat();
+    const interval = setInterval(beat, 15000);
+
+    const unsub = onSnapshot(devRef, (snap) => {
+      const data = snap.data();
+      if (data?.incomingDrop?.code) {
+        setIncomingDrop(data.incomingDrop);
+      } else {
+        setIncomingDrop(null);
+      }
+    });
+
+    return () => {
+      clearInterval(interval);
+      unsub();
+    };
+  }, [localDevice.deviceId, localDevice.deviceName]);
 
   const stopDrop = async () => {
     pausedRef.current = false;
@@ -99,7 +163,10 @@ export default function DropHubPage() {
     }
   };
 
-  const startSendDrop = async (entries: { file: File; relativePath: string }[]) => {
+  const startSendDrop = async (
+    entries: { file: File; relativePath: string }[],
+    targetDevice?: { id: string; name: string }
+  ) => {
     if (entries.length === 0) return;
     let fileToSend: File;
     if (entries.length > 1 || entries[0].relativePath.includes("/")) {
@@ -236,7 +303,22 @@ export default function DropHubPage() {
         unsubRoom();
         unsubCand();
       };
-      toast(`Drop code "${dropId}" ready! Keep this tab open.`, "info");
+      if (targetDevice) {
+        await setDoc(
+          doc(db, "padSettings", `drop_device_${targetDevice.id}`),
+          {
+            incomingDrop: {
+              code: dropId,
+              fromName: localDevice.deviceName,
+              fileName: fileToSend.name,
+            },
+          },
+          { merge: true }
+        ).catch(() => {});
+        toast(`Drop invite sent to "${targetDevice.name}"!`, "success");
+      } else {
+        toast(`Drop code "${dropId}" ready! Keep this tab open.`, "info");
+      }
     } catch {
       setDropSession((prev) => (prev ? { ...prev, status: "error" } : null));
     }
@@ -274,6 +356,53 @@ export default function DropHubPage() {
       </div>
 
       <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-4 relative z-10 my-auto">
+        {incomingDrop && (
+          <div className="w-full glass-frosted border border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-xl animate-in fade-in slide-in-from-top-2">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold truncate">
+                {incomingDrop.fromName} → {incomingDrop.fileName}
+              </p>
+              <p className="text-[10px] font-mono text-emerald-500">Incoming P2P Drop</p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  const dropCode = incomingDrop.code;
+                  setIncomingDrop(null);
+                  if (localDevice.deviceId) {
+                    await setDoc(
+                      doc(db, "padSettings", `drop_device_${localDevice.deviceId}`),
+                      { incomingDrop: null },
+                      { merge: true }
+                    ).catch(() => {});
+                  }
+                  router.push(`/drop/${dropCode}`);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-bold"
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setIncomingDrop(null);
+                  if (localDevice.deviceId) {
+                    await setDoc(
+                      doc(db, "padSettings", `drop_device_${localDevice.deviceId}`),
+                      { incomingDrop: null },
+                      { merge: true }
+                    ).catch(() => {});
+                  }
+                }}
+                className="p-1.5 rounded-xl glass-clear text-slate-400 hover:text-foreground"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+
         {dropSession ? (
           <div className="w-full flex flex-col items-center gap-3">
             {/* Row 1: Drop Code + Pause/Resume + Close */}
@@ -370,33 +499,69 @@ export default function DropHubPage() {
               </h1>
             </div>
 
-            {/* Send / Receive Switcher */}
-            <div className="w-full flex rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15">
+            {/* Send / Receive / Devices / Rooms Switcher */}
+            <div className="w-full grid grid-cols-4 rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15 gap-1">
               <button
                 type="button"
                 onClick={() => setMode("send")}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
                   mode === "send"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
                 }`}
               >
-                <UploadCloud size={14} /> Send
+                <UploadCloud size={13} /> Send
               </button>
               <button
                 type="button"
                 onClick={() => setMode("receive")}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
                   mode === "receive"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
                 }`}
               >
-                <Radio size={14} /> Receive
+                <Radio size={13} /> Receive
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("devices")}
+                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                  mode === "devices"
+                    ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
+                    : "text-slate-600 dark:text-gray-300 hover:text-foreground"
+                }`}
+              >
+                <Laptop size={13} /> Devices
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("rooms")}
+                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                  mode === "rooms"
+                    ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
+                    : "text-slate-600 dark:text-gray-300 hover:text-foreground"
+                }`}
+              >
+                <Users size={13} /> Rooms
               </button>
             </div>
 
-            {mode === "receive" ? (
+            {mode === "devices" || mode === "rooms" ? (
+              <DropNetworkPanel
+                mode={mode}
+                localDevice={localDevice}
+                onDeviceNameChange={(name) =>
+                  setLocalDevice((prev) => ({ ...prev, deviceName: name }))
+                }
+                onSendToDevice={(id, name, file) =>
+                  startSendDrop([{ file, relativePath: file.name }], { id, name })
+                }
+                initialPairCode={initialPairCode}
+                initialRoomCode={initialRoomCode}
+                onOpenScanner={() => setShowQrScanner(true)}
+              />
+            ) : mode === "receive" ? (
               <form onSubmit={handleJoin} className="w-full flex flex-col gap-3.5">
                 <div className="w-full relative">
                   <input
@@ -520,6 +685,18 @@ export default function DropHubPage() {
         onClose={() => setShowQrScanner(false)}
         onScan={(decoded) => {
           setShowQrScanner(false);
+          const pairMatch = decoded.match(/[?&]pair=([A-Za-z0-9]+)/);
+          if (pairMatch) {
+            setInitialPairCode(pairMatch[1].toUpperCase());
+            setMode("devices");
+            return;
+          }
+          const roomMatch = decoded.match(/[?&]room=([A-Za-z0-9]+)/);
+          if (roomMatch) {
+            setInitialRoomCode(roomMatch[1].toUpperCase());
+            setMode("rooms");
+            return;
+          }
           const match = decoded.match(/\/(?:drop|beam)\/([A-Za-z0-9]+)/);
           const extracted = (match ? match[1] : decoded.trim()).toUpperCase();
           if (extracted) router.push(`/drop/${extracted}`);
