@@ -7,7 +7,7 @@ interface AntigravityParticlesProps {
   onFallbackStatic?: () => void;
 }
 
-/** Connection-aware dynamic Antigravity-style particle canvas with automatic static fallback. */
+/** Connection-aware dynamic Antigravity glowing spheres canvas with static fallback. */
 export default function AntigravityParticles({
   isDark = true,
   onFallbackStatic,
@@ -18,7 +18,6 @@ export default function AntigravityParticles({
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // Respect reduced motion & slow connections (2G/3G/Save-Data) -> fallback to static wallpaper
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     const conn = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
     const slowConnection =
@@ -39,14 +38,14 @@ export default function AntigravityParticles({
     let rafId = 0;
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
-    const count = width < 640 ? 28 : 52;
+    const count = width < 640 ? 48 : 90;
 
     const particles = Array.from({ length: count }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
-      vx: (Math.random() - 0.5) * 0.45,
-      vy: (Math.random() - 0.5) * 0.45,
-      r: Math.random() * 1.6 + 0.8,
+      vx: (Math.random() - 0.5) * 0.55,
+      vy: (Math.random() - 0.5) * 0.55,
+      r: Math.random() * 2.8 + 2.0,
     }));
 
     const mouse = { x: -9999, y: -9999 };
@@ -74,9 +73,9 @@ export default function AntigravityParticles({
 
       const dt = now - lastTime;
       lastTime = now;
-      if (dt > 55) {
+      if (dt > 60) {
         slowFrames++;
-        if (slowFrames > 20) {
+        if (slowFrames > 25) {
           setEnabled(false);
           onFallbackStatic?.();
           return;
@@ -86,17 +85,16 @@ export default function AntigravityParticles({
       }
 
       ctx.clearRect(0, 0, width, height);
-      const dotColor = isDark ? "rgba(226, 232, 240, 0.45)" : "rgba(15, 23, 42, 0.28)";
-      const lineBase = isDark ? "226, 232, 240" : "15, 23, 42";
+      const lineBase = isDark ? "226, 232, 240" : "30, 41, 59";
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         const dxM = p.x - mouse.x;
         const dyM = p.y - mouse.y;
         const distM = Math.hypot(dxM, dyM);
-        if (distM < 110 && distM > 0) {
-          p.x += (dxM / distM) * 0.9;
-          p.y += (dyM / distM) * 0.9;
+        if (distM < 130 && distM > 0) {
+          p.x += (dxM / distM) * 1.1;
+          p.y += (dyM / distM) * 1.1;
         }
 
         p.x += p.vx;
@@ -104,21 +102,40 @@ export default function AntigravityParticles({
         if (p.x < 0 || p.x > width) p.vx *= -1;
         if (p.y < 0 || p.y > height) p.vy *= -1;
 
+        // Soft 3D glowing sphere
+        const grad = ctx.createRadialGradient(
+          p.x - p.r * 0.3,
+          p.y - p.r * 0.3,
+          p.r * 0.1,
+          p.x,
+          p.y,
+          p.r * 2.1
+        );
+        if (isDark) {
+          grad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+          grad.addColorStop(0.45, "rgba(186, 210, 255, 0.55)");
+          grad.addColorStop(1, "rgba(148, 163, 184, 0)");
+        } else {
+          grad.addColorStop(0, "rgba(15, 23, 42, 0.65)");
+          grad.addColorStop(0.45, "rgba(51, 65, 85, 0.32)");
+          grad.addColorStop(1, "rgba(51, 65, 85, 0)");
+        }
+
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = dotColor;
+        ctx.arc(p.x, p.y, p.r * 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
         ctx.fill();
 
         for (let j = i + 1; j < particles.length; j++) {
           const q = particles[j];
           const dist = Math.hypot(p.x - q.x, p.y - q.y);
-          if (dist < 130) {
-            const alpha = (1 - dist / 130) * (isDark ? 0.14 : 0.1);
+          if (dist < 135) {
+            const alpha = (1 - dist / 135) * (isDark ? 0.22 : 0.14);
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
             ctx.lineTo(q.x, q.y);
             ctx.strokeStyle = `rgba(${lineBase}, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = 0.8;
+            ctx.lineWidth = 0.85;
             ctx.stroke();
           }
         }

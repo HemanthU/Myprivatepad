@@ -73,11 +73,6 @@ export default function DropHubPage() {
     deviceId: "",
     deviceName: "PadX Device",
   });
-  const [incomingDrop, setIncomingDrop] = useState<{
-    code: string;
-    fromName: string;
-    fileName: string;
-  } | null>(null);
   const [initialPairCode, setInitialPairCode] = useState<string | null>(null);
   const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -141,7 +136,7 @@ export default function DropHubPage() {
     }
   }, [dropSession?.status]);
 
-  // Device online heartbeat & incoming drop listener
+  // Device online heartbeat
   useEffect(() => {
     if (!localDevice.deviceId) return;
     const devRef = doc(db, "padSettings", `drop_device_${localDevice.deviceId}`);
@@ -159,23 +154,8 @@ export default function DropHubPage() {
     beat();
     const interval = setInterval(beat, 15000);
 
-    const unsub = onSnapshot(devRef, (snap) => {
-      const data = snap.data();
-      if (data?.incomingDrop?.code) {
-        setIncomingDrop(data.incomingDrop);
-        playDropChime("incoming");
-        notifyDropEvent(
-          `Incoming Drop from ${data.incomingDrop.fromName}`,
-          data.incomingDrop.fileName
-        );
-      } else {
-        setIncomingDrop(null);
-      }
-    });
-
     return () => {
       clearInterval(interval);
-      unsub();
     };
   }, [localDevice.deviceId, localDevice.deviceName]);
 
@@ -545,53 +525,6 @@ export default function DropHubPage() {
       </div>
 
       <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-4 relative z-10 my-auto">
-        {incomingDrop && (
-          <div className="w-full glass-frosted border border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-xl animate-in fade-in slide-in-from-top-2">
-            <div className="min-w-0">
-              <p className="text-xs font-extrabold truncate">
-                {incomingDrop.fromName} → {incomingDrop.fileName}
-              </p>
-              <p className="text-[10px] font-mono text-emerald-500">Incoming P2P Drop</p>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={async () => {
-                  const dropCode = incomingDrop.code;
-                  setIncomingDrop(null);
-                  if (localDevice.deviceId) {
-                    await setDoc(
-                      doc(db, "padSettings", `drop_device_${localDevice.deviceId}`),
-                      { incomingDrop: null },
-                      { merge: true }
-                    ).catch(() => {});
-                  }
-                  router.push(`/drop/${dropCode}`);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-bold"
-              >
-                Accept
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setIncomingDrop(null);
-                  if (localDevice.deviceId) {
-                    await setDoc(
-                      doc(db, "padSettings", `drop_device_${localDevice.deviceId}`),
-                      { incomingDrop: null },
-                      { merge: true }
-                    ).catch(() => {});
-                  }
-                }}
-                className="p-1.5 rounded-xl glass-clear text-slate-400 hover:text-foreground"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          </div>
-        )}
-
         {dropSession ? (
           <div className="w-full flex flex-col items-center gap-3">
             {/* Row 1: Drop Code + Pause/Resume + Close */}
