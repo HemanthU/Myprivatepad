@@ -23,7 +23,7 @@ import {
   upsertPairedDevice,
   isDeviceOnline,
 } from "@/lib/dropDevices";
-import { DROP_ICE_SERVERS, formatSize } from "@/lib/fileUtils";
+import { DROP_ICE_SERVERS, formatSize, compressImageFile, uint8ToBase64 } from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -37,14 +37,20 @@ import {
   Copy,
   Download,
   MessageSquare,
+  Monitor,
+  Video,
+  Mic,
+  Square as StopIcon,
+  X,
 } from "lucide-react";
 
 interface ChatMessage {
   id: string;
   senderId: string;
   senderName: string;
-  type: "text" | "drop";
+  type: "text" | "drop" | "image" | "audio" | "live";
   text?: string;
+  mediaUrl?: string;
   dropCode?: string;
   fileName?: string;
   fileSize?: number;
@@ -69,10 +75,15 @@ export default function PadXConnectPage() {
   const [newRoomInput, setNewRoomInput] = useState("");
   const [pairInput, setPairInput] = useState("");
   const [showAddBar, setShowAddBar] = useState<"pair" | "room" | null>(null);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [livePreviewKind, setLivePreviewKind] = useState<"screen" | "camera" | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const activePeersRef = useRef<RTCPeerConnection[]>([]);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const liveStreamRef = useRef<MediaStream | null>(null);
+  const liveVideoPreviewRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const dev = getOrCreateLocalDevice();
@@ -86,8 +97,16 @@ export default function PadXConnectPage() {
 
     return () => {
       activePeersRef.current.forEach((pc) => pc.close());
+      liveStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  useEffect(() => {
+    if (livePreviewKind && liveVideoPreviewRef.current && liveStreamRef.current) {
+      liveVideoPreviewRef.current.srcObject = liveStreamRef.current;
+      liveVideoPreviewRef.current.play().catch(() => {});
+    }
+  }, [livePreviewKind]);
 
   // Online status listeners for paired devices
   useEffect(() => {
@@ -236,6 +255,156 @@ export default function PadXConnectPage() {
       toast(`Shared "${file.name}" in chat (Code: ${dropId})`, "info");
     } catch {
       toast("Failed to attach P2P file.", "error");
+    }
+  };
+
+  const stopChatLiveMedia = () => {
+    if (liveStreamRef.current) {
+      liveStreamRef.current.getTracks().forEach((t) => t.stop());
+      liveStreamRef.current = null;
+    }
+    setLivePreviewKind(null);
+  };
+
+  const startChatLiveMedia = async (kind: "screen" | "camera") => {
+    if (!activeThread) return;
+    try {
+      let stream: MediaStream;
+      if (kind === "screen") {
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        } catch {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        }
+      } else {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+      }
+
+      stopChatLiveMedia();
+      liveStreamRef.current = stream;
+      setLivePreviewKind(kind);
+
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let dropId = "";
+      for (let i = 0; i < 6; i++) dropId += chars[Math.floor(Math.random() * chars.length)];
+      const label = kind === "screen" ? "Live Screen Share" : "Live Video Call";
+
+      const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
+      activePeersRef.current.push(pc);
+      stream.getTracks().forEach((track) => {
+        pc.addTrack(track, stream);
+        track.onended = () => stopChatLiveMedia();
+      });
+
+      const dropDocId = `beam_${dropId}`;
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          addDoc(collection(db, "files", dropDocId, "senderCandidates"), e.candidate.toJSON()).catch(() => {});
+        }
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await setDoc(doc(db, "files", dropDocId), {
+        padId: "__beam__",
+        fileName: label,
+        fileSize: 0,
+        fileType: "media/padx-live",
+        offer: { type: offer.type, sdp: offer.sdp },
+        createdAt: new Date().toISOString(),
+      });
+
+      let answerApplied = false;
+      onSnapshot(doc(db, "files", dropDocId), (snap) => {
+        const d = snap.data();
+        if (d?.answer && !answerApplied) {
+          answerApplied = true;
+          pc.setRemoteDescription(new RTCSessionDescription(d.answer)).catch(() => {});
+        }
+      });
+      onSnapshot(collection(db, "files", dropDocId, "receiverCandidates"), (snap) => {
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+          }
+        });
+      });
+
+      await addDoc(collection(db, "files", getThreadDocKey(activeThread), "messages"), {
+        senderId: localDevice.deviceId,
+        senderName: localDevice.deviceName,
+        type: "live",
+        dropCode: dropId,
+        fileName: label,
+        createdAt: new Date().toISOString(),
+      });
+      toast(`${label} started in chat!`, "success");
+    } catch {
+      toast("Camera/screen permission denied.", "error");
+    }
+  };
+
+  const sendInlineImage = async (rawFile: File) => {
+    if (!activeThread) return;
+    const file = await compressImageFile(rawFile, 1280, 0.78);
+    if (file.size > 650 * 1024) {
+      await handleSendFileInChat(file);
+      return;
+    }
+    const b64 = uint8ToBase64(new Uint8Array(await file.arrayBuffer()));
+    const dataUrl = `data:${file.type || "image/jpeg"};base64,${b64}`;
+    await addDoc(collection(db, "files", getThreadDocKey(activeThread), "messages"), {
+      senderId: localDevice.deviceId,
+      senderName: localDevice.deviceName,
+      type: "image",
+      mediaUrl: dataUrl,
+      fileName: file.name,
+      fileSize: file.size,
+      createdAt: new Date().toISOString(),
+    });
+  };
+
+  const toggleVoiceNote = async () => {
+    if (recordingVoice && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecordingVoice(false);
+      return;
+    }
+    if (!activeThread) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        const fileName = `voice-${Date.now()}.webm`;
+        if (blob.size <= 650 * 1024) {
+          const b64 = uint8ToBase64(new Uint8Array(await blob.arrayBuffer()));
+          await addDoc(collection(db, "files", getThreadDocKey(activeThread), "messages"), {
+            senderId: localDevice.deviceId,
+            senderName: localDevice.deviceName,
+            type: "audio",
+            mediaUrl: `data:audio/webm;base64,${b64}`,
+            fileName,
+            fileSize: blob.size,
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          await handleSendFileInChat(new File([blob], fileName, { type: "audio/webm" }));
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingVoice(true);
+    } catch {
+      toast("Microphone permission denied.", "error");
     }
   };
 
@@ -444,13 +613,47 @@ export default function PadXConnectPage() {
                     </p>
                   </div>
                 </div>
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Radio size={13} /> Drop File
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => startChatLiveMedia("screen")}
+                    className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    title="Share Screen in Chat"
+                  >
+                    <Monitor size={14} />
+                  </button>
+                  <button
+                    onClick={() => startChatLiveMedia("camera")}
+                    className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    title="Start Video Call in Chat"
+                  >
+                    <Video size={14} />
+                  </button>
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Radio size={13} /> Drop File
+                  </button>
+                </div>
               </div>
+
+              {livePreviewKind && (
+                <div className="mx-4 mt-3 rounded-2xl overflow-hidden border border-white/20 bg-black relative flex items-center justify-between">
+                  <video ref={liveVideoPreviewRef} muted playsInline autoPlay className="h-28 w-48 object-cover" />
+                  <div className="flex-1 px-3 flex items-center justify-between text-white">
+                    <span className="text-xs font-bold uppercase tracking-wider text-red-400 animate-pulse">
+                      Live {livePreviewKind}
+                    </span>
+                    <button
+                      onClick={stopChatLiveMedia}
+                      className="p-1.5 rounded-full bg-white/15 hover:bg-white/25"
+                      title="Stop Live Stream"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Message Stream */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -465,7 +668,36 @@ export default function PadXConnectPage() {
                         {isMine ? "You" : m.senderName} •{" "}
                         {formatDistanceToNow(new Date(m.createdAt), { addSuffix: true })}
                       </span>
-                      {m.type === "drop" ? (
+                      {m.type === "image" && m.mediaUrl ? (
+                        <div className="max-w-xs rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm">
+                          <img src={m.mediaUrl} alt={m.fileName || "Image"} className="max-h-64 w-full object-contain bg-black/20" />
+                        </div>
+                      ) : m.type === "audio" && m.mediaUrl ? (
+                        <div className="max-w-xs rounded-2xl p-2.5 glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm">
+                          <audio src={m.mediaUrl} controls className="h-8 w-56" />
+                        </div>
+                      ) : m.type === "live" ? (
+                        <div
+                          className={`max-w-xs rounded-2xl p-3.5 border shadow-sm space-y-2 ${
+                            isMine
+                              ? "bg-slate-900 text-white dark:bg-white dark:text-black border-transparent"
+                              : "glass-frosted border-slate-300/70 dark:border-white/20"
+                          }`}
+                        >
+                          <p className="text-xs font-bold flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                            {m.fileName || "Live Stream"}
+                          </p>
+                          {!isMine && m.dropCode && (
+                            <button
+                              onClick={() => router.push(`/drop/${m.dropCode}`)}
+                              className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold"
+                            >
+                              Watch Live
+                            </button>
+                          )}
+                        </div>
+                      ) : m.type === "drop" ? (
                         <div
                           className={`max-w-xs rounded-2xl p-3.5 border shadow-sm space-y-2 ${
                             isMine
@@ -536,10 +768,36 @@ export default function PadXConnectPage() {
                 >
                   <Paperclip size={16} />
                 </button>
+                <button
+                  type="button"
+                  onClick={toggleVoiceNote}
+                  className={`p-2.5 rounded-2xl border shrink-0 transition-all ${
+                    recordingVoice
+                      ? "bg-red-500 text-white border-red-500 animate-pulse"
+                      : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/15"
+                  }`}
+                  title={recordingVoice ? "Stop & Send Voice" : "Record Voice Message"}
+                >
+                  {recordingVoice ? <StopIcon size={16} /> : <Mic size={16} />}
+                </button>
                 <input
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
-                  placeholder="Type a message, link, or snippet..."
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (let i = 0; i < items.length; i++) {
+                      if (items[i].type.startsWith("image/")) {
+                        const file = items[i].getAsFile();
+                        if (file) {
+                          e.preventDefault();
+                          sendInlineImage(file);
+                          return;
+                        }
+                      }
+                    }
+                  }}
+                  placeholder="Message, link, or paste image..."
                   className="flex-1 px-4 py-2.5 rounded-2xl glass-clear border border-slate-300/70 dark:border-white/20 text-xs outline-none"
                 />
                 <button
