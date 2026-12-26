@@ -13,7 +13,7 @@ import {
   where,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { Lock, Shield, Unlock, Trash, Clock, ExternalLink, Settings, Home, Search, FileText, EyeOff, Flame, Link as LinkIcon, RefreshCw, Ghost, Database, Archive, File as FileIcon, Image as ImageIcon, Download, Activity, AlertTriangle, Check, Folder, MoreVertical, ArrowLeft } from "lucide-react";
+import { Lock, Shield, Unlock, Trash, Clock, ExternalLink, Settings, Home, Search, FileText, EyeOff, Flame, Link as LinkIcon, RefreshCw, Ghost, Database, Archive, File as FileIcon, Image as ImageIcon, Download, Activity, AlertTriangle, Check, Folder, MoreVertical, ArrowLeft, Plus, Pencil, Radio } from "lucide-react";
 import { usePrompt } from "@/hooks/usePrompt";
 import { ToastProvider, useToast } from "@/hooks/useToast";
 import dynamic from "next/dynamic";
@@ -43,9 +43,10 @@ const StatCard = ({ icon: Icon, title, count, color, onClick, active }: { icon: 
 );
 
 const getFileIcon = (type: string) => {
-  if (type.startsWith("image/")) return <ImageIcon size={20} />;
-  if (type === "application/pdf") return <FileText size={20} />;
-  if (type.includes("zip") || type.includes("tar") || type.includes("rar")) return <Archive size={20} />;
+  const ft = String(type || "");
+  if (ft.startsWith("image/")) return <ImageIcon size={20} />;
+  if (ft === "application/pdf") return <FileText size={20} />;
+  if (ft.includes("zip") || ft.includes("tar") || ft.includes("rar")) return <Archive size={20} />;
   return <FileIcon size={20} />;
 };
 
@@ -86,7 +87,10 @@ export default function AdminPage() {
     archives: 0,
   });
   const [allFiles, setAllFiles] = useState<any[]>([]);
+  const [p2pDocs, setP2pDocs] = useState<{ id: string; kind: "drop" | "room" | "connect"; label: string; createdAt?: string }[]>([]);
   const [fileFilter, setFileFilter] = useState<"all" | "pdfs" | "images" | "documents" | "archives">("all");
+  const [fileSearch, setFileSearch] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
   const [showTrash, setShowTrash] = useState(false);
   const [auth, setAuth] = useState(false);
@@ -96,11 +100,11 @@ export default function AdminPage() {
   const [adminLoggingIn, setAdminLoggingIn] = useState(false);
   const [historyPad, setHistoryPad] = useState<string | null>(null);
   const [isDark, setIsDark] = useState(true);
-  const [adminTab, setAdminTab] = useState<"landing" | "dashboard" | "pads" | "snapshots">("landing");
+  const [adminTab, setAdminTab] = useState<"landing" | "dashboard" | "pads" | "snapshots" | "p2p">("landing");
   const [selectedAdminPad, setSelectedAdminPad] = useState<PadData | null>(null);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [selectedPads, setSelectedPads] = useState<string[]>([]);
-  const [filterMode, setFilterMode] = useState<"all" | "locked" | "ghost" | "shadow" | "burn">("all");
+  const [filterMode, setFilterMode] = useState<"all" | "locked" | "ghost" | "shadow" | "burn" | "online">("all");
   const [sortMode, setSortMode] = useState<"recent" | "opens" | "name">("recent");
   
   const { prompt, confirm, alert: promptAlert, isOpen, config, handleClose } = usePrompt();
@@ -113,6 +117,129 @@ export default function AdminPage() {
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => obs.disconnect();
   }, []);
+
+  const loadPads = async () => {
+    setRefreshing(true);
+    try {
+      const [snapshot, filesSnap, settingsAllSnap] = await Promise.all([
+        getDocs(collection(db, "notes")),
+        getDocs(collection(db, "files")),
+        getDocs(collection(db, "padSettings")).catch(() => null),
+      ]);
+
+      let tf = 0, su = 0, pf = 0, im = 0, dc = 0, ar = 0;
+      const fileList: any[] = [];
+      const p2pList: { id: string; kind: "drop" | "room" | "connect"; label: string; createdAt?: string }[] = [];
+      const settingsMap = new Map<string, any>();
+      if (settingsAllSnap) {
+        settingsAllSnap.forEach((sDoc) => {
+          if (!sDoc.id.startsWith("drop_device_") && !sDoc.id.startsWith("drop_pair_")) {
+            settingsMap.set(sDoc.id, sDoc.data() || {});
+          }
+        });
+      }
+      const notesMap = new Map<string, any>();
+      snapshot.forEach((nDoc) => {
+        notesMap.set(nDoc.id, nDoc.data() || {});
+      });
+
+      filesSnap.forEach((dSnap) => {
+        const d = dSnap.data() || {};
+        if (dSnap.id.startsWith("beam_")) {
+          p2pList.push({
+            id: dSnap.id,
+            kind: "drop",
+            label: d.fileName || dSnap.id.replace(/^beam_/, "Drop "),
+            createdAt: d.createdAt,
+          });
+          return;
+        }
+        if (dSnap.id.startsWith("drop_room_")) {
+          p2pList.push({
+            id: dSnap.id,
+            kind: "room",
+            label: `Room #${dSnap.id.replace(/^drop_room_/, "")}`,
+            createdAt: d.createdAt,
+          });
+          return;
+        }
+        if (dSnap.id.startsWith("connect_") || !d.fileName) {
+          if (dSnap.id.startsWith("connect_")) {
+            p2pList.push({
+              id: dSnap.id,
+              kind: "connect",
+              label: dSnap.id,
+              createdAt: d.createdAt,
+            });
+          }
+          return;
+        }
+
+        const ft = String(d.fileType || "application/octet-stream");
+        tf++;
+        su += Number(d.fileSize || 0);
+        if (ft.startsWith("image/")) im++;
+        else if (ft === "application/pdf") pf++;
+        else if (ft.includes("word") || ft.includes("text") || ft.includes("presentation") || ft.includes("excel")) dc++;
+        else if (ft.includes("zip") || ft.includes("tar") || ft.includes("rar")) ar++;
+        fileList.push({ ...d, fileType: ft, fileId: dSnap.id });
+      });
+
+      setP2pDocs(p2pList);
+      setFileStats({ totalFiles: tf, storageUsed: su, pdfs: pf, images: im, documents: dc, archives: ar });
+      setAllFiles(fileList.sort((a, b) => new Date(b.uploadedAt || 0).getTime() - new Date(a.uploadedAt || 0).getTime()));
+
+      const getIsoString = (val: any) => {
+        if (!val) return "";
+        if (typeof val === "string") return val;
+        if (val.toDate) return val.toDate().toISOString();
+        if (val instanceof Date) return val.toISOString();
+        return "";
+      };
+
+      const padNames = Array.from(
+        new Set([
+          ...Array.from(notesMap.keys()),
+          ...Array.from(settingsMap.keys()),
+          ...fileList.map((f) => f.padId).filter((id) => id && id !== "__beam__"),
+        ])
+      );
+
+      const padList = await Promise.all(
+        padNames.map(async (padName) => {
+          const noteData = notesMap.get(padName) || {};
+          const settings = settingsMap.get(padName) || {};
+          const snapsSnap = await getDocs(collection(db, "padVersions", padName, "snapshots")).catch(() => null);
+          const versionCount = snapsSnap ? snapsSnap.size : (noteData.history?.length || 0);
+
+          return {
+            name: padName,
+            locked: settings.locked || false,
+            selfDelete: settings.selfDelete || false,
+            deleteAt: settings.deleteAt || "",
+            isTrashed: settings.isTrashed || false,
+            ghostMode: settings.ghostMode || false,
+            shadowMode: settings.shadowMode || false,
+            timeLocked: settings.timeLocked || false,
+            totalOpens: settings.totalOpens || 0,
+            lastOpened: settings.lastOpened || "",
+            burnAfterRead: settings.burnAfterRead || false,
+            readOnly: settings.readOnly || false,
+            createdAt: getIsoString(noteData.createdAt) || getIsoString(settings.createdAt) || "",
+            updatedAt: getIsoString(noteData.updatedAt) || getIsoString(settings.updatedAt) || "",
+            versionCount,
+            contentLength: noteData.content ? noteData.content.length : 0,
+          };
+        })
+      );
+      setPads(padList);
+    } catch (err) {
+      console.error("Admin loadPads error:", err);
+      toast("Failed to load some admin records.", "error");
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     // Verify admin JWT cookie server-side — sessionStorage is not a security boundary
@@ -133,70 +260,12 @@ export default function AdminPage() {
       }
     };
     verify();
-
-    const loadPads = async () => {
-      const snapshot = await getDocs(collection(db, "notes"));
-      const filesSnap = await getDocs(collection(db, "files"));
-      let tf = 0, su = 0, pf = 0, im = 0, dc = 0, ar = 0;
-      const fileList: any[] = [];
-      filesSnap.forEach(doc => {
-        const d = doc.data();
-        tf++;
-        su += d.fileSize || 0;
-        if (d.fileType.startsWith("image/")) im++;
-        else if (d.fileType === "application/pdf") pf++;
-        else if (d.fileType.includes("word") || d.fileType.includes("text") || d.fileType.includes("presentation") || d.fileType.includes("excel")) dc++;
-        else if (d.fileType.includes("zip") || d.fileType.includes("tar") || d.fileType.includes("rar")) ar++;
-        fileList.push({ ...d, fileId: doc.id });
-      });
-      setFileStats({ totalFiles: tf, storageUsed: su, pdfs: pf, images: im, documents: dc, archives: ar });
-      setAllFiles(fileList.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()));
-
-      const getIsoString = (val: any) => {
-        if (!val) return "";
-        if (typeof val === "string") return val;
-        if (val.toDate) return val.toDate().toISOString();
-        if (val instanceof Date) return val.toISOString();
-        return "";
-      };
-
-      const padList = await Promise.all(
-        snapshot.docs.map(async (noteDoc) => {
-          const padName = noteDoc.id;
-          const noteData = noteDoc.data();
-          const settingsSnap = await getDoc(doc(db, "padSettings", padName));
-          const settings = settingsSnap.exists() ? settingsSnap.data() : {};
-          
-          let versionCount = 0;
-          if (noteData.history) {
-             versionCount = noteData.history.length;
-          }
-
-          return {
-            name: padName,
-            locked: settings.locked || false,
-            selfDelete: settings.selfDelete || false,
-            deleteAt: settings.deleteAt || "",
-            isTrashed: settings.isTrashed || false,
-            ghostMode: settings.ghostMode || false,
-            shadowMode: settings.shadowMode || false,
-            timeLocked: settings.timeLocked || false,
-            totalOpens: settings.totalOpens || 0,
-            lastOpened: settings.lastOpened || "",
-            burnAfterRead: settings.burnAfterRead || false,
-            readOnly: settings.readOnly || false,
-            createdAt: getIsoString(noteData.createdAt) || getIsoString(settings.createdAt) || "",
-            updatedAt: getIsoString(noteData.updatedAt) || getIsoString(settings.updatedAt) || "",
-            versionCount: versionCount,
-            contentLength: noteData.content ? noteData.content.length : 0,
-          };
-        })
-      );
-      setPads(padList);
-    };
-
     loadPads();
   }, []);
+
+  useEffect(() => {
+    if (auth) loadPads();
+  }, [auth]);
 
   const visiblePads = pads.filter(p => showTrash ? p.isTrashed : !p.isTrashed);
 
@@ -205,19 +274,30 @@ export default function AdminPage() {
   );
 
   const filteredFiles = allFiles.filter(file => {
+    const ft = String(file.fileType || "");
+    const q = fileSearch.trim().toLowerCase();
+    if (q && !String(file.fileName || "").toLowerCase().includes(q) && !String(file.padId || "").toLowerCase().includes(q)) {
+      return false;
+    }
     if (fileFilter === "all") return true;
-    if (fileFilter === "pdfs") return file.fileType === "application/pdf";
-    if (fileFilter === "images") return file.fileType.startsWith("image/");
-    if (fileFilter === "documents") return file.fileType.includes("word") || file.fileType.includes("text") || file.fileType.includes("presentation") || file.fileType.includes("excel");
-    if (fileFilter === "archives") return file.fileType.includes("zip") || file.fileType.includes("tar") || file.fileType.includes("rar");
+    if (fileFilter === "pdfs") return ft === "application/pdf";
+    if (fileFilter === "images") return ft.startsWith("image/");
+    if (fileFilter === "documents") return ft.includes("word") || ft.includes("text") || ft.includes("presentation") || ft.includes("excel");
+    if (fileFilter === "archives") return ft.includes("zip") || ft.includes("tar") || ft.includes("rar");
     return true;
   });
+
+  const isPadOnline = (p: PadData) => {
+    if (!p.lastOpened) return false;
+    return Date.now() - new Date(p.lastOpened).getTime() < 15 * 60 * 1000;
+  };
 
   const filteredPads = searchedPads.filter(pad => {
     if (filterMode === "locked") return pad.locked;
     if (filterMode === "ghost") return pad.ghostMode;
     if (filterMode === "shadow") return pad.shadowMode;
     if (filterMode === "burn") return pad.burnAfterRead;
+    if (filterMode === "online") return isPadOnline(pad);
     return true; // "all"
   }).sort((a, b) => {
     if (sortMode === "opens") return (b.totalOpens || 0) - (a.totalOpens || 0);
@@ -225,6 +305,8 @@ export default function AdminPage() {
     // default to recent
     return new Date(b.lastOpened || 0).getTime() - new Date(a.lastOpened || 0).getTime();
   });
+
+  const onlinePadsCount = pads.filter(p => !p.isTrashed && isPadOnline(p)).length;
 
   const totalPads = pads.filter(p => !p.isTrashed && !p.ghostMode && !p.shadowMode).length;
   const lockedPads = pads.filter(p => !p.isTrashed && p.locked).length;
@@ -517,7 +599,7 @@ export default function AdminPage() {
     ...allFiles.map(f => ({ id: f.fileId + '-file', type: 'File', label: `File uploaded: ${f.fileName}`, time: new Date(f.uploadedAt).getTime(), icon: FileIcon, color: 'text-emerald-400' }))
   ].sort((a, b) => b.time - a.time).slice(0, 8);
 
-  const dbStatus = (pads.length > 0 || allFiles.length > 0) ? "Operational" : "Checking...";
+  const dbStatus = !refreshing ? "Operational" : "Checking...";
 
   if (!authChecked) {
     return (
@@ -619,6 +701,30 @@ export default function AdminPage() {
         </h1>
         
         <div className="flex items-center gap-2">
+          <button
+            onClick={loadPads}
+            disabled={refreshing}
+            className="p-2 rounded-2xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/15 border border-slate-900/10 dark:border-white/12 transition-all"
+            title="Refresh All Data"
+          >
+            <RefreshCw size={15} className={refreshing ? "animate-spin text-emerald-500" : ""} />
+          </button>
+          <button
+            onClick={async () => {
+              const slug = await prompt({
+                title: "Create New Pad",
+                message: "Enter pad keyword:",
+                placeholder: "e.g. project-notes",
+              });
+              if (slug && slug.trim()) {
+                const cleaned = slug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "");
+                if (cleaned) router.push(`/admin/edit/${cleaned}`);
+              }
+            }}
+            className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs transition-all shadow-sm"
+          >
+            <Plus size={14} /> New Pad
+          </button>
           <ThemeToggle />
           <button
             onClick={() => router.push("/")}
@@ -642,6 +748,12 @@ export default function AdminPage() {
               </div>
               <div className="flex items-center gap-2">
                 <button
+                  onClick={() => setAdminTab("p2p")}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl hover:scale-[1.02] transition-all border border-slate-900/10 dark:border-white/12 text-xs font-bold shadow-md"
+                >
+                  <Radio size={15} className="text-sky-500" /> P2P ({p2pDocs.length})
+                </button>
+                <button
                   onClick={() => setAdminTab("snapshots")}
                   className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl hover:scale-[1.02] transition-all border border-slate-900/10 dark:border-white/12 text-xs font-bold shadow-md"
                 >
@@ -663,7 +775,7 @@ export default function AdminPage() {
                 { label: "Total Pads", val: totalPadsCount, cls: "text-foreground", onClick: () => { setAdminTab("pads"); setFilterMode("all"); setShowTrash(false); } },
                 { label: "Locked", val: lockedPadsCount, cls: "text-sky-500", onClick: () => { setAdminTab("pads"); setFilterMode("locked"); setShowTrash(false); } },
                 { label: "Read Only", val: readOnlyPadsCount, cls: "text-emerald-500" },
-                { label: "Online", val: "Live", cls: "text-emerald-500" },
+                { label: "Online (15m)", val: onlinePadsCount, cls: "text-emerald-500", onClick: () => { setAdminTab("pads"); setFilterMode("online"); setShowTrash(false); } },
                 { label: "Expiring", val: expiringPadsCount, cls: "text-amber-500" },
                 { label: "Expired", val: expiredPadsCount, cls: "text-rose-500" },
                 { label: "Snapshots", val: totalVersionsCount, cls: "text-indigo-500", onClick: () => setAdminTab("snapshots") },
@@ -799,6 +911,86 @@ export default function AdminPage() {
           </div>
         )}
 
+        {adminTab === "p2p" && (
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setAdminTab("landing")}
+                  className="p-2 rounded-full bg-white/84 dark:bg-zinc-900/82 border border-slate-900/10 dark:border-white/12 hover:scale-105 transition"
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <div>
+                  <h2 className="text-xl font-extrabold flex items-center gap-2">
+                    <Radio size={22} className="text-sky-500" /> P2P Drops, Rooms & Connect Threads
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    {p2pDocs.length} signaling/chat records in Firestore
+                  </p>
+                </div>
+              </div>
+              {p2pDocs.filter((d) => d.kind === "drop").length > 0 && (
+                <button
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "Purge P2P Drops",
+                      message: `Delete all ${p2pDocs.filter((d) => d.kind === "drop").length} P2P drop signaling records?`,
+                      confirmText: "Purge Drops",
+                    });
+                    if (!ok) return;
+                    await Promise.all(
+                      p2pDocs.filter((d) => d.kind === "drop").map((d) => deleteDoc(doc(db, "files", d.id)).catch(() => {}))
+                    );
+                    toast("Purged P2P drop records.", "success");
+                    loadPads();
+                  }}
+                  className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Trash size={14} /> Purge Stale Drops
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {p2pDocs.map((item) => (
+                <div
+                  key={item.id}
+                  className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-5 shadow-md flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-sky-500/15 text-sky-500">
+                      {item.kind}
+                    </span>
+                    <p className="text-sm font-bold truncate mt-1">{item.label}</p>
+                    {item.createdAt && (
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        {new Date(item.createdAt).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    onClick={async () => {
+                      await deleteDoc(doc(db, "files", item.id)).catch(() => {});
+                      toast(`Removed ${item.label}`, "info");
+                      loadPads();
+                    }}
+                    className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/15 shrink-0"
+                    title="Delete record"
+                  >
+                    <Trash size={15} />
+                  </button>
+                </div>
+              ))}
+              {p2pDocs.length === 0 && (
+                <div className="col-span-full bg-white/84 dark:bg-zinc-900/82 rounded-3xl p-8 text-center text-sm text-slate-500">
+                  No active P2P drops, rooms, or connect records.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {adminTab === "snapshots" && (
           <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
             <div className="flex items-center gap-3">
@@ -877,7 +1069,18 @@ export default function AdminPage() {
               <StatCard icon={Archive} title="Archives" count={fileStats.archives} color="amber" onClick={() => setFileFilter("archives")} active={fileFilter === "archives"} />
             </div>
 
-            <h2 className="text-xl font-extrabold mb-4 flex items-center gap-2.5 tracking-tight mt-10"><Database size={22} className="text-purple-500" /> Global File Index {fileFilter !== "all" && <span className="text-xs font-bold text-purple-500 bg-purple-500/10 px-3 py-1 rounded-full ml-2">Filtered: {fileFilter}</span>}</h2>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-4 mt-10">
+              <h2 className="text-xl font-extrabold flex items-center gap-2.5 tracking-tight"><Database size={22} className="text-purple-500" /> Global File Index {fileFilter !== "all" && <span className="text-xs font-bold text-purple-500 bg-purple-500/10 px-3 py-1 rounded-full ml-2">Filtered: {fileFilter}</span>}</h2>
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/84 dark:bg-zinc-900/82 border border-slate-900/10 dark:border-white/12 w-full sm:w-72">
+                <Search size={14} className="text-slate-400 shrink-0" />
+                <input
+                  value={fileSearch}
+                  onChange={(e) => setFileSearch(e.target.value)}
+                  placeholder="Search filename or pad..."
+                  className="bg-transparent text-xs outline-none flex-1"
+                />
+              </div>
+            </div>
             <div className="bg-white/85 dark:bg-zinc-900/82 backdrop-blur-2xl border border-slate-900/10 dark:border-white/12 rounded-3xl overflow-hidden shadow-xl">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -1119,15 +1322,16 @@ export default function AdminPage() {
                     <span>Total opens: {pad.totalOpens}</span>
                   </div>
 
-                  <div className="mt-auto pt-4 border-t border-white/10 flex flex-wrap gap-2">
+                  <div className="mt-auto pt-4 border-t border-slate-900/10 dark:border-white/10 flex flex-wrap gap-2">
                     {!pad.isTrashed ? (
                       <>
-                        <button onClick={() => setSelectedAdminPad(pad)} className="p-2 rounded-xl bg-purple-500/20 text-purple-400 hover:bg-purple-500/40 transition-colors border border-purple-500/20" title="Admin Details"><MoreVertical size={20} /></button>
-                        <button onClick={() => managePad(pad.name)} className="p-2 rounded-xl glass-clear hover:bg-white/10 transition-colors text-gray-300 hover:text-white border border-white/5" title="Open Pad"><ExternalLink size={20} /></button>
-                        <button onClick={() => setHistoryPad(pad.name)} className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors border border-white/20" title="Time Machine"><Clock size={20} /></button>
-                        <button onClick={() => pad.locked ? unlockPad(pad.name) : lockPad(pad.name)} className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors border border-white/20" title="Lock/Unlock"><Lock size={20} /></button>
-                        <button onClick={() => selfDeleteControls(pad.name)} className="p-2 rounded-xl bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/40 transition-colors border border-yellow-500/20" title="Self Delete"><Trash size={20} /></button>
-                        <button onClick={() => deletePad(pad.name, false)} className="p-2 rounded-xl bg-red-500/20 text-red-400 hover:bg-red-500/40 transition-colors ml-auto border border-red-500/20" title="Move to Trash"><Trash size={20} /></button>
+                        <button onClick={() => setSelectedAdminPad(pad)} className="p-2 rounded-xl bg-purple-500/15 text-purple-500 hover:bg-purple-500/25 transition-colors border border-purple-500/20" title="Admin Details"><MoreVertical size={18} /></button>
+                        <button onClick={() => router.push(`/admin/edit/${pad.name}`)} className="p-2 rounded-xl bg-sky-500/15 text-sky-500 hover:bg-sky-500/25 transition-colors border border-sky-500/20" title="Edit Pad Content"><Pencil size={18} /></button>
+                        <button onClick={() => managePad(pad.name)} className="p-2 rounded-xl bg-slate-900/5 dark:bg-white/10 hover:opacity-80 transition-colors border border-slate-900/10 dark:border-white/10" title="Open Pad"><ExternalLink size={18} /></button>
+                        <button onClick={() => setHistoryPad(pad.name)} className="p-2 rounded-xl bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 transition-colors border border-emerald-500/20" title="Snapshots / Time Machine"><Clock size={18} /></button>
+                        <button onClick={() => pad.locked ? unlockPad(pad.name) : lockPad(pad.name)} className="p-2 rounded-xl bg-slate-900/5 dark:bg-white/10 hover:opacity-80 transition-colors border border-slate-900/10 dark:border-white/10" title="Lock/Unlock"><Lock size={18} /></button>
+                        <button onClick={() => selfDeleteControls(pad.name)} className="p-2 rounded-xl bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 transition-colors border border-amber-500/20" title="Self Delete"><Clock size={18} /></button>
+                        <button onClick={() => deletePad(pad.name, false)} className="p-2 rounded-xl bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 transition-colors ml-auto border border-rose-500/20" title="Move to Trash"><Trash size={18} /></button>
                       </>
                     ) : (
                       <>
