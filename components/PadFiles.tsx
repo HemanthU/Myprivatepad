@@ -1065,8 +1065,7 @@ export default function PadFiles({
         unsubRoom();
         unsubCand();
       };
-      navigator.clipboard.writeText(beamId).catch(() => {});
-      toast(`P2P Drop code "${beamId}" copied! Keep this tab open until transfer finishes.`, "info");
+      toast(`P2P Drop code "${beamId}" ready! Keep this tab open until transfer finishes.`, "info");
     } catch {
       setBeamSession((prev) => (prev ? { ...prev, status: "error" } : null));
     }

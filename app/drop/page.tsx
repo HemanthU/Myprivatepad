@@ -181,7 +181,6 @@ export default function DropHubPage() {
         unsubRoom();
         unsubCand();
       };
-      navigator.clipboard.writeText(dropId).catch(() => {});
       toast(`Drop code "${dropId}" ready! Keep this tab open.`, "info");
     } catch {
       setDropSession((prev) => (prev ? { ...prev, status: "error" } : null));
