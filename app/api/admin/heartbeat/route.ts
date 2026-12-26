@@ -15,15 +15,18 @@ export async function POST(req: Request) {
 
   try {
     const sessionRef = doc(db, "adminSessions", sessionId);
-    const sessionDoc = await getDoc(sessionRef);
+    const sessionDoc = await Promise.race([
+      getDoc(sessionRef),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
 
-    if (sessionDoc.exists()) {
+    if (sessionDoc && sessionDoc.exists()) {
       const data = sessionDoc.data();
       if (data.status === "expired" || data.status === "ended") {
         return NextResponse.json({ error: "Session expired" }, { status: 401 });
       }
 
-      await updateDoc(sessionRef, {
+      updateDoc(sessionRef, {
         lastActivity: new Date().toISOString()
       }).catch(() => {});
     }

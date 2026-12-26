@@ -76,6 +76,7 @@ export default function DropHubPage() {
   const [initialPairCode, setInitialPairCode] = useState<string | null>(null);
   const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [showConnectOption, setShowConnectOption] = useState(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -117,7 +118,17 @@ export default function DropHubPage() {
       }
     }
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isO = e.code === "KeyO" || e.key.toLowerCase() === "o";
+      if (isO && (e.ctrlKey || e.metaKey || e.altKey)) {
+        e.preventDefault();
+        setShowConnectOption((v) => !v);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+
     return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
       wakeLockRef.current?.release().catch(() => {});
       dropCleanupRef.current?.();
       dropPcRef.current?.close();
@@ -909,16 +920,18 @@ export default function DropHubPage() {
         )}
       </div>
 
-      {/* Bottom-Right Stacked Options: Connect, Devices, Rooms, History */}
+      {/* Bottom-Right Stacked Options: (Discreet Connect on Ctrl+O), Devices, Rooms, History */}
       {!dropSession && (
         <div className="fixed bottom-5 right-4 z-30 flex flex-col items-end gap-2">
-          <button
-            type="button"
-            onClick={() => router.push("/connect")}
-            className="px-3.5 py-2 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-all"
-          >
-            <Radio size={14} /> <span>Connect</span>
-          </button>
+          {showConnectOption && (
+            <button
+              type="button"
+              onClick={() => router.push("/connect")}
+              className="px-3.5 py-2 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-all"
+            >
+              <Radio size={14} /> <span>Connect</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === "devices" ? null : "devices")}

@@ -14,17 +14,13 @@ export async function POST(req: Request) {
       const sessionId = crypto.randomUUID();
       const now = new Date().toISOString();
 
-      // Best-effort Firestore session/audit logging (don't block login if rules deny client SDK)
-      try {
-        await setDoc(doc(db, "adminSessions", sessionId), {
-          sessionId,
-          status: "active",
-          startedAt: now,
-          lastActivity: now,
-        });
-      } catch {
-        // JWT cookie remains the authoritative session
-      }
+      // Best-effort non-blocking Firestore session/audit logging (never block login response)
+      setDoc(doc(db, "adminSessions", sessionId), {
+        sessionId,
+        status: "active",
+        startedAt: now,
+        lastActivity: now,
+      }).catch(() => {});
 
       const token = await signAdminToken(sessionId);
       const isHttps =
