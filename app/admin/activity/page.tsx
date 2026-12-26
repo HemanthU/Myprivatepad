@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Search, Activity, Shield, FileText, Monitor, Server, Calendar, Filter, Clock } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
+import AntigravityParticles from "@/components/ui/AntigravityParticles";
 
 export default function AdminActivityPage() {
   const router = useRouter();
   
+  const [isDark, setIsDark] = useState(true);
   const [logs, setLogs] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -16,6 +18,14 @@ export default function AdminActivityPage() {
   const [dateFilter, setDateFilter] = useState("7 days"); // Today, Yesterday, 7 days, 30 days, Custom
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"logs" | "sessions">("logs");
+
+  useEffect(() => {
+    const syncDark = () => setIsDark(document.documentElement.classList.contains("dark"));
+    syncDark();
+    const obs = new MutationObserver(syncDark);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     const fetchHistory = async () => {
@@ -106,19 +116,17 @@ export default function AdminActivityPage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans relative">
-      {/* Background Gradients */}
-      <div className="fixed top-0 left-0 w-[50%] h-[50%] bg-white/[0.03] blur-[150px] rounded-full pointer-events-none" />
-      <div className="fixed bottom-0 right-0 w-[50%] h-[50%] bg-white/[0.03] blur-[150px] rounded-full pointer-events-none" />
+    <div className="min-h-screen bg-background text-foreground font-sans relative overflow-hidden">
+      <AntigravityParticles isDark={isDark} />
 
       {/* Header */}
-      <header className="fixed top-6 left-1/2 -translate-x-1/2 w-[calc(100%-3rem)] max-w-5xl glass-frosted border border-white/10 rounded-3xl z-50 px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-2xl">
-        <div className="flex items-center gap-4">
-          <button onClick={() => router.push("/admin")} className="p-2 hover:bg-white/10 rounded-full text-slate-400 hover:text-white transition">
-            <ArrowLeft size={20} />
+      <header className="fixed top-5 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-5xl bg-white/84 dark:bg-zinc-950/82 backdrop-blur-2xl border border-slate-900/10 dark:border-white/12 rounded-3xl z-50 px-6 py-3.5 flex items-center justify-between gap-4 shadow-xl">
+        <div className="flex items-center gap-3">
+          <button onClick={() => router.push("/admin")} className="p-2 hover:bg-slate-900/10 dark:hover:bg-white/10 rounded-full transition">
+            <ArrowLeft size={18} />
           </button>
-          <h1 className="text-2xl font-extrabold tracking-tight text-white flex items-center gap-3">
-            <Activity className="text-white" size={24} /> Admin Activity
+          <h1 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2.5">
+            <Activity className="text-emerald-500" size={20} /> Admin Activity
           </h1>
         </div>
         <ThemeToggle />
@@ -132,8 +140,8 @@ export default function AdminActivityPage() {
             <div>
               <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-4 flex items-center gap-2"><Filter size={14} /> Views</h3>
               <div className="space-y-1">
-                <button onClick={() => setActiveTab("logs")} className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors ${activeTab === "logs" ? "bg-white/15 text-white border border-white/20" : "text-slate-400 hover:text-white hover:glass-clear"}`}>Activity Logs</button>
-                <button onClick={() => setActiveTab("sessions")} className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors ${activeTab === "sessions" ? "bg-white/15 text-white border border-white/20" : "text-slate-400 hover:text-white hover:glass-clear"}`}>Session History</button>
+                <button onClick={() => setActiveTab("logs")} className={`w-full text-left px-4 py-2.5 rounded-2xl text-sm font-semibold transition-colors ${activeTab === "logs" ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow" : "bg-white/80 dark:bg-zinc-900/70 hover:opacity-80"}`}>Activity Logs</button>
+                <button onClick={() => setActiveTab("sessions")} className={`w-full text-left px-4 py-2.5 rounded-2xl text-sm font-semibold transition-colors ${activeTab === "sessions" ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow" : "bg-white/80 dark:bg-zinc-900/70 hover:opacity-80"}`}>Session History</button>
               </div>
             </div>
 

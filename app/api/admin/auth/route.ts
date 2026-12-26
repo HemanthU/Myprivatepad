@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { signAdminToken } from "@/lib/adminAuth";
 import { db } from "@/lib/firebase";
 import { doc, setDoc } from "firebase/firestore";
-import { logAdminAction } from "@/lib/audit";
+import { logAdminAction, recordAdminSessionLocal } from "@/lib/audit";
 
 export async function POST(req: Request) {
   try {
@@ -13,6 +13,14 @@ export async function POST(req: Request) {
     if (password === "sams") {
       const sessionId = crypto.randomUUID();
       const now = new Date().toISOString();
+
+      recordAdminSessionLocal({
+        id: sessionId,
+        sessionId,
+        status: "active",
+        startedAt: now,
+        lastActivity: now,
+      });
 
       // Best-effort non-blocking Firestore session/audit logging (never block login response)
       setDoc(doc(db, "adminSessions", sessionId), {
