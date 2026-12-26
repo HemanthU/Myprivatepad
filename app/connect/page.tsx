@@ -1509,8 +1509,8 @@ export default function PadXConnectPage() {
                         />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs font-bold truncate">{d.deviceName}</p>
-                        <p className={`text-[10px] truncate ${isActive ? "opacity-75" : "text-slate-500 dark:text-zinc-400"}`}>
+                        <p className="text-sm font-bold truncate">{d.deviceName}</p>
+                        <p className={`text-xs truncate ${isActive ? "opacity-75" : "text-slate-500 dark:text-zinc-400"}`}>
                           {onlineMap[d.deviceId] ? "Online" : "Offline"}
                         </p>
                       </div>
@@ -1556,8 +1556,8 @@ export default function PadXConnectPage() {
                         <Users size={14} />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs font-mono font-bold truncate">#{r}</p>
-                        <p className={`text-[10px] truncate ${isActive ? "opacity-75" : "text-slate-500 dark:text-zinc-400"}`}>
+                        <p className="text-sm font-mono font-bold truncate">#{r}</p>
+                        <p className={`text-xs truncate ${isActive ? "opacity-75" : "text-slate-500 dark:text-zinc-400"}`}>
                           Group Room
                         </p>
                       </div>
@@ -1635,13 +1635,13 @@ export default function PadXConnectPage() {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <h2 className="text-sm font-extrabold truncate group-hover:underline flex items-center gap-1.5">
+                      <h2 className="text-base font-extrabold truncate group-hover:underline flex items-center gap-1.5">
                         {activeThread.name}
                         {threadMeta.disappearingSeconds ? (
-                          <Clock size={12} className="text-emerald-500 shrink-0" />
+                          <Clock size={13} className="text-emerald-500 shrink-0" />
                         ) : null}
                       </h2>
-                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                      <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
                         {typingNames.length > 0 ? (
                           <span className="text-emerald-500 font-bold animate-pulse">
                             {typingNames.join(", ")} typing...
@@ -1954,7 +1954,7 @@ export default function PadXConnectPage() {
                                       <MousePointer2 size={18} />
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-extrabold truncate">
+                                      <p className="text-sm font-extrabold truncate">
                                         {m.fileName || "AnyDesk Remote Session"}
                                       </p>
                                       <div className="flex items-center gap-1.5 mt-0.5">
@@ -2125,7 +2125,7 @@ export default function PadXConnectPage() {
                                       <FileText size={18} />
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-extrabold truncate">{m.fileName}</p>
+                                      <p className="text-sm font-extrabold truncate">{m.fileName}</p>
                                       <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono opacity-80">
                                         {m.fileSize ? <span>{formatSize(m.fileSize)}</span> : null}
                                         <span>•</span>
@@ -2147,7 +2147,7 @@ export default function PadXConnectPage() {
                                 </div>
                               ) : (
                                 <div
-                                  className={`rounded-2xl px-3.5 py-2 text-xs whitespace-pre-wrap break-words border shadow-md ${
+                                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words border shadow-md ${
                                     isMine
                                       ? `${accentTheme.myBubbleClass} rounded-tr-sm`
                                       : `${incomingBubbleClass} rounded-tl-sm`
@@ -2465,7 +2465,7 @@ export default function PadXConnectPage() {
                     }
                   }}
                   placeholder="Type a message, paste image, or drop file..."
-                  className="flex-1 px-4 py-2.5 rounded-2xl glass-clear border border-slate-300/70 dark:border-white/20 text-xs outline-none"
+                  className="flex-1 px-4 py-2.5 rounded-2xl bg-slate-900/5 dark:bg-white/8 border border-slate-900/12 dark:border-white/15 text-sm outline-none"
                 />
                 <button
                   type="submit"
