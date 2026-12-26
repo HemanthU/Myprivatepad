@@ -25,7 +25,7 @@ export interface DrawerMessageItem {
   id: string;
   senderId: string;
   senderName: string;
-  type: "text" | "drop" | "image" | "audio" | "live" | "poll";
+  type: "text" | "drop" | "image" | "audio" | "live" | "poll" | "remote";
   text?: string;
   mediaUrl?: string;
   thumbUrl?: string;

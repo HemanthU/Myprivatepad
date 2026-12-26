@@ -23,6 +23,8 @@ import ConnectThemeModal from "@/components/connect/ConnectThemeModal";
 import ChatInfoDrawer from "@/components/connect/ChatInfoDrawer";
 import PollModal from "@/components/connect/PollModal";
 import ForwardModal from "@/components/connect/ForwardModal";
+import RemoteDesktopModal from "@/components/connect/RemoteDesktopModal";
+import { RemoteControlEvent } from "@/lib/remoteControl";
 import {
   BUBBLE_ACCENTS,
   ConnectBackgroundConfig,
@@ -78,6 +80,9 @@ import {
   Clock,
   Image as ImageIcon,
   FileText,
+  MousePointer2,
+  Pause,
+  Play,
 } from "lucide-react";
 
 interface PollOption {
@@ -89,7 +94,7 @@ interface ChatMessage {
   id: string;
   senderId: string;
   senderName: string;
-  type: "text" | "drop" | "image" | "audio" | "live" | "poll";
+  type: "text" | "drop" | "image" | "audio" | "live" | "poll" | "remote";
   text?: string;
   mediaUrl?: string;
   thumbUrl?: string;
@@ -207,7 +212,7 @@ export default function PadXConnectPage() {
   // UI & Layout state
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarSearch, setSidebarSearch] = useState("");
-  const [showAddBar, setShowAddBar] = useState<"pair" | "room" | null>(null);
+  const [showAddBar, setShowAddBar] = useState<"pair" | "room" | "remote" | null>(null);
   const [newRoomInput, setNewRoomInput] = useState("");
   const [pairInput, setPairInput] = useState("");
   const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
@@ -228,7 +233,12 @@ export default function PadXConnectPage() {
 
   // Media / WebRTC state
   const [recordingVoice, setRecordingVoice] = useState(false);
-  const [livePreviewKind, setLivePreviewKind] = useState<"screen" | "camera" | null>(null);
+  const [livePreviewKind, setLivePreviewKind] = useState<"screen" | "camera" | "remote" | null>(null);
+  const [activeRemoteCode, setActiveRemoteCode] = useState<string | null>(null);
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [remoteControlPaused, setRemoteControlPaused] = useState(false);
+  const [remoteViewer, setRemoteViewer] = useState<{ code: string; title?: string } | null>(null);
+  const [remoteCodeInput, setRemoteCodeInput] = useState("");
   const [downloadedDrops, setDownloadedDrops] = useState<Record<string, string>>({});
   const [downloadingDrops, setDownloadingDrops] = useState<Record<string, number>>({});
 
@@ -247,6 +257,10 @@ export default function PadXConnectPage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const liveStreamRef = useRef<MediaStream | null>(null);
   const liveVideoPreviewRef = useRef<HTMLVideoElement>(null);
+  const agentWsRef = useRef<WebSocket | null>(null);
+  const remoteReliableDcRef = useRef<RTCDataChannel | null>(null);
+  const remoteControlPausedRef = useRef<boolean>(false);
+  const lastClipPostedRef = useRef<string>("");
   const lastTypingSentRef = useRef<number>(0);
   const prevMsgCountRef = useRef<number>(0);
 
@@ -770,15 +784,57 @@ export default function PadXConnectPage() {
       liveStreamRef.current.getTracks().forEach((t) => t.stop());
       liveStreamRef.current = null;
     }
+    if (agentWsRef.current) {
+      agentWsRef.current.close();
+      agentWsRef.current = null;
+    }
+    remoteReliableDcRef.current?.close();
+    remoteReliableDcRef.current = null;
+    setAgentConnected(false);
+    setActiveRemoteCode(null);
+    setRemoteControlPaused(false);
+    remoteControlPausedRef.current = false;
     setLivePreviewKind(null);
   };
 
-  const startChatLiveMedia = async (kind: "screen" | "camera") => {
+  const postClipboardToChat = async (text: string, thread: ActiveThread) => {
+    const cleaned = text.trim();
+    if (!cleaned || cleaned === lastClipPostedRef.current) return;
+    lastClipPostedRef.current = cleaned;
+    const docKey = getThreadDocKey(thread);
+    await addDoc(collection(db, "files", docKey, "messages"), {
+      senderId: localDevice.deviceId,
+      senderName: localDevice.deviceName,
+      type: "text",
+      text: cleaned,
+      seenBy: [localDevice.deviceId],
+      createdAt: new Date().toISOString(),
+    });
+    if (remoteReliableDcRef.current?.readyState === "open") {
+      remoteReliableDcRef.current.send(JSON.stringify({ type: "clipboard_copied", text: cleaned }));
+    }
+  };
+
+  // Sync browser copy events to active chat while hosting a remote session
+  useEffect(() => {
+    if (livePreviewKind !== "remote" || !activeThread) return;
+    const onCopy = () => {
+      const sel = window.getSelection()?.toString()?.trim();
+      if (sel) {
+        postClipboardToChat(sel, activeThread).catch(() => {});
+      }
+    };
+    window.addEventListener("copy", onCopy);
+    return () => window.removeEventListener("copy", onCopy);
+  }, [livePreviewKind, activeThread, localDevice.deviceId]);
+
+  const startChatLiveMedia = async (kind: "screen" | "camera" | "remote") => {
     if (!activeThread) return;
+    const currentThread = activeThread;
     stopChatLiveMedia();
     try {
       let stream: MediaStream;
-      if (kind === "screen") {
+      if (kind === "screen" || kind === "remote") {
         try {
           stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
         } catch {
@@ -801,6 +857,7 @@ export default function PadXConnectPage() {
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
       let dropId = "";
       for (let i = 0; i < 6; i++) dropId += chars[Math.floor(Math.random() * chars.length)];
+      if (kind === "remote") setActiveRemoteCode(dropId);
 
       const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       activePeersRef.current.push(pc);
@@ -808,8 +865,58 @@ export default function PadXConnectPage() {
         pc.addTrack(track, stream);
       });
 
+      if (kind === "remote") {
+        // Connect optional local Windows Companion Agent on ws://127.0.0.1:8765
+        try {
+          const ws = new WebSocket("ws://127.0.0.1:8765");
+          agentWsRef.current = ws;
+          ws.onopen = () => setAgentConnected(true);
+          ws.onclose = () => setAgentConnected(false);
+          ws.onerror = () => setAgentConnected(false);
+          ws.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(String(ev.data)) as RemoteControlEvent;
+              if (msg.type === "clipboard_copied" && msg.text) {
+                postClipboardToChat(msg.text, currentThread).catch(() => {});
+              }
+            } catch {}
+          };
+        } catch {
+          setAgentConnected(false);
+        }
+
+        const forwardToAgent = (raw: string) => {
+          if (remoteControlPausedRef.current) return;
+          if (agentWsRef.current?.readyState === WebSocket.OPEN) {
+            agentWsRef.current.send(raw);
+          }
+          try {
+            const parsed = JSON.parse(raw) as RemoteControlEvent;
+            if (parsed.type === "set_clipboard" && parsed.text) {
+              navigator.clipboard?.writeText(parsed.text).catch(() => {});
+              toast(`Remote pasted: "${parsed.text.slice(0, 40)}"`, "info");
+            }
+          } catch {}
+        };
+
+        const reliableDc = pc.createDataChannel("remote-control-reliable", { ordered: true });
+        remoteReliableDcRef.current = reliableDc;
+        reliableDc.onmessage = (ev) => forwardToAgent(String(ev.data));
+
+        const cursorDc = pc.createDataChannel("remote-control-cursor", {
+          ordered: false,
+          maxRetransmits: 0,
+        });
+        cursorDc.onmessage = (ev) => forwardToAgent(String(ev.data));
+      }
+
       const dropDocId = `beam_${dropId}`;
-      const label = kind === "screen" ? "Live Screen Share" : "Live Video Call";
+      const label =
+        kind === "remote"
+          ? "AnyDesk Remote Session"
+          : kind === "screen"
+          ? "Live Screen Share"
+          : "Live Video Call";
       pc.onicecandidate = (e) => {
         if (e.candidate) {
           addDoc(collection(db, "files", dropDocId, "senderCandidates"), e.candidate.toJSON()).catch(() => {});
@@ -822,7 +929,7 @@ export default function PadXConnectPage() {
         padId: "__beam__",
         fileName: label,
         fileSize: 0,
-        fileType: "live-stream/webrtc",
+        fileType: kind === "remote" ? "remote-desktop/webrtc" : "live-stream/webrtc",
         isLiveStream: true,
         offer: { type: offer.type, sdp: offer.sdp },
         createdAt: new Date().toISOString(),
@@ -844,16 +951,16 @@ export default function PadXConnectPage() {
         });
       });
 
-      await addDoc(collection(db, "files", getThreadDocKey(activeThread), "messages"), {
+      await addDoc(collection(db, "files", getThreadDocKey(currentThread), "messages"), {
         senderId: localDevice.deviceId,
         senderName: localDevice.deviceName,
-        type: "live",
+        type: kind === "remote" ? "remote" : "live",
         dropCode: dropId,
         fileName: label,
         seenBy: [localDevice.deviceId],
         createdAt: new Date().toISOString(),
       });
-      toast(`${label} started in chat!`, "success");
+      toast(`${label} started! Code: ${dropId}`, "success");
     } catch {
       toast("Camera/screen permission denied.", "error");
     }
@@ -1277,18 +1384,49 @@ export default function PadXConnectPage() {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowAddBar(showAddBar === "pair" ? null : "pair")}
-                className="flex-1 py-2 px-3 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 text-[11px] font-bold flex items-center justify-center gap-1 transition"
               >
-                <Plus size={13} /> Pair Device
+                <Plus size={12} /> Pair
               </button>
               <button
                 onClick={() => setShowAddBar(showAddBar === "room" ? null : "room")}
-                className="flex-1 py-2 px-3 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 text-[11px] font-bold flex items-center justify-center gap-1 transition"
               >
-                <Users size={13} /> Join Room
+                <Users size={12} /> Room
+              </button>
+              <button
+                onClick={() => setShowAddBar(showAddBar === "remote" ? null : "remote")}
+                className="flex-1 py-2 px-2.5 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/25 text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                title="Control a device by 6-char Remote Code"
+              >
+                <MousePointer2 size={12} /> Remote
               </button>
             </div>
           </div>
+
+          {showAddBar === "remote" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const c = remoteCodeInput.trim().toUpperCase();
+                if (!c) return;
+                setRemoteViewer({ code: c, title: `Remote Session ${c}` });
+                setRemoteCodeInput("");
+                setShowAddBar(null);
+              }}
+              className="p-3 border-b border-slate-900/10 dark:border-white/10 flex gap-2"
+            >
+              <input
+                value={remoteCodeInput}
+                onChange={(e) => setRemoteCodeInput(e.target.value.toUpperCase())}
+                placeholder="Remote Code (e.g. X7K9P2)"
+                className="flex-1 px-3 py-1.5 rounded-xl bg-slate-900/5 dark:bg-white/8 border border-slate-900/15 dark:border-white/15 text-xs font-mono uppercase outline-none"
+              />
+              <button type="submit" className="px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-bold">
+                Control
+              </button>
+            </form>
+          )}
 
           {showAddBar === "pair" && (
             <form onSubmit={handleQuickPair} className="p-3 border-b border-slate-900/10 dark:border-white/10 flex gap-2">
@@ -1525,6 +1663,13 @@ export default function PadXConnectPage() {
                     <Palette size={14} />
                   </button>
                   <button
+                    onClick={() => startChatLiveMedia("remote")}
+                    className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 transition"
+                    title="AnyDesk Remote Control & Audio Share"
+                  >
+                    <MousePointer2 size={14} />
+                  </button>
+                  <button
                     onClick={() => startChatLiveMedia("screen")}
                     className="hidden sm:inline-flex p-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 transition"
                     title="Share Screen in Chat"
@@ -1594,19 +1739,59 @@ export default function PadXConnectPage() {
               )}
 
               {livePreviewKind && (
-                <div className="mx-4 mt-3 rounded-2xl overflow-hidden border border-white/20 bg-black relative flex items-center justify-between shrink-0">
-                  <video ref={liveVideoPreviewRef} muted playsInline autoPlay className="h-24 w-44 object-cover" />
-                  <div className="flex-1 px-3 flex items-center justify-between text-white">
-                    <span className="text-xs font-bold uppercase tracking-wider text-red-400 animate-pulse">
-                      Live {livePreviewKind}
-                    </span>
-                    <button
-                      onClick={stopChatLiveMedia}
-                      className="p-1.5 rounded-full bg-white/15 hover:bg-white/25"
-                      title="Stop Live Stream"
-                    >
-                      <X size={14} />
-                    </button>
+                <div className="mx-4 mt-3 rounded-2xl overflow-hidden border border-white/20 bg-zinc-950/90 backdrop-blur-xl relative flex flex-wrap items-center justify-between gap-2 shrink-0 p-2">
+                  <video ref={liveVideoPreviewRef} muted playsInline autoPlay className="h-20 w-36 rounded-xl object-cover bg-black" />
+                  <div className="flex-1 px-2 flex flex-wrap items-center justify-between gap-2 text-white">
+                    <div className="space-y-0.5">
+                      <span className="text-xs font-bold uppercase tracking-wider text-red-400 animate-pulse flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-red-500" />
+                        {livePreviewKind === "remote"
+                          ? `Remote Control • CODE: ${activeRemoteCode}`
+                          : `Live ${livePreviewKind}`}
+                      </span>
+                      {livePreviewKind === "remote" && (
+                        <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                          <span className={agentConnected ? "text-emerald-400 font-bold" : "text-amber-300"}>
+                            {agentConnected
+                              ? "Windows OS Agent Connected (Mouse/Keyboard/Clipboard Active)"
+                              : "Browser Mode (Run agent for full OS mouse/keyboard)"}
+                          </span>
+                          {!agentConnected && (
+                            <a
+                              href="/padx-remote-agent.py"
+                              download="padx-remote-agent.py"
+                              className="px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold underline"
+                            >
+                              Download Windows Agent
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {livePreviewKind === "remote" && (
+                        <button
+                          onClick={() => {
+                            const next = !remoteControlPaused;
+                            setRemoteControlPaused(next);
+                            remoteControlPausedRef.current = next;
+                          }}
+                          className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 ${
+                            remoteControlPaused ? "bg-amber-500 text-black" : "bg-white/15 hover:bg-white/25 text-white"
+                          }`}
+                        >
+                          {remoteControlPaused ? <Play size={11} /> : <Pause size={11} />}
+                          {remoteControlPaused ? "Resume Control" : "Pause Control"}
+                        </button>
+                      )}
+                      <button
+                        onClick={stopChatLiveMedia}
+                        className="p-1.5 rounded-full bg-red-500/25 hover:bg-red-500/40 text-red-300"
+                        title="Stop Live Stream"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1683,6 +1868,33 @@ export default function PadXConnectPage() {
                               ) : m.type === "audio" && m.mediaUrl ? (
                                 <div className={`rounded-2xl p-2.5 border shadow-md ${incomingBubbleClass}`}>
                                   <audio src={m.mediaUrl} controls className="h-8 w-56" />
+                                </div>
+                              ) : m.type === "remote" ? (
+                                <div
+                                  className={`rounded-2xl p-3.5 border shadow-md space-y-2 ${
+                                    isMine ? accentTheme.myBubbleClass : incomingBubbleClass
+                                  }`}
+                                >
+                                  <p className="text-xs font-extrabold flex items-center gap-1.5">
+                                    <MousePointer2 size={14} className="text-emerald-400" />
+                                    {m.fileName || "AnyDesk Remote Session"}
+                                  </p>
+                                  <p className="text-[10px] font-mono opacity-80">
+                                    CODE: {m.dropCode} • Audio + Control
+                                  </p>
+                                  {!isMine && m.dropCode && (
+                                    <button
+                                      onClick={() =>
+                                        setRemoteViewer({
+                                          code: m.dropCode!,
+                                          title: `${m.senderName} • Remote Screen`,
+                                        })
+                                      }
+                                      className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                                    >
+                                      <MousePointer2 size={12} /> Control Screen
+                                    </button>
+                                  )}
                                 </div>
                               ) : m.type === "live" ? (
                                 <div
@@ -2221,6 +2433,16 @@ export default function PadXConnectPage() {
         rooms={rooms}
         onClose={() => setForwardingMsg(null)}
         onSelectTarget={handleForwardToTarget}
+      />
+
+      <RemoteDesktopModal
+        open={remoteViewer !== null}
+        dropCode={remoteViewer?.code || ""}
+        title={remoteViewer?.title}
+        onClose={() => setRemoteViewer(null)}
+        onRemoteClipboardReceived={(text) => {
+          toast(`Copied from remote: "${text.slice(0, 40)}"`, "info");
+        }}
       />
     </div>
   );
