@@ -24,18 +24,21 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import AdminPadDetails from "@/components/admin/AdminPadDetails";
 import AdvancedGlobalTools from "@/components/admin/AdvancedGlobalTools";
 import AdminHeartbeat from "@/components/admin/AdminHeartbeat";
+import ThemeToggle from "@/components/ThemeToggle";
+import AntigravityParticles from "@/components/ui/AntigravityParticles";
 
 const StatCard = ({ icon: Icon, title, count, color, onClick, active }: { icon: any, title: string, count: string | number, color: string, onClick?: () => void, active?: boolean }) => (
   <div 
     onClick={onClick}
-    className={`glass-frosted border ${active ? 'border-white/50 shadow-[0_0_30px_rgba(255,255,255,0.15)] ring-1 ring-white/50' : 'border-white/10 dark:border-white/5 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.3)]'} rounded-3xl p-6 hover:shadow-[0_8px_40px_-12px_rgba(0,0,0,0.5)] transition-all duration-500 hover:-translate-y-1 group relative overflow-hidden ${onClick ? 'cursor-pointer' : ''}`}
+    className={`bg-white/85 dark:bg-zinc-900/82 backdrop-blur-2xl border ${active ? 'border-emerald-500/60 ring-2 ring-emerald-500/25 shadow-xl' : 'border-slate-900/10 dark:border-white/12 shadow-lg'} rounded-3xl p-6 hover:shadow-xl transition-all duration-300 hover:-translate-y-1 group relative overflow-hidden ${onClick ? 'cursor-pointer' : ''}`}
   >
-    <div className={`absolute top-0 right-0 w-32 h-32 bg-${color}-500/10 rounded-full blur-3xl -mr-10 -mt-10 group-hover:bg-${color}-500/20 transition-all duration-500`} />
-    <div className={`flex items-center gap-3 mb-3 text-${color}-400 dark:text-${color}-400`}>
-      <Icon size={22} strokeWidth={1.5} />
-      <h3 className="font-semibold tracking-wide text-sm uppercase text-slate-400">{title}</h3>
+    <div className={`flex items-center gap-3 mb-3`}>
+      <div className={`w-9 h-9 rounded-2xl bg-slate-900/6 dark:bg-white/10 flex items-center justify-center text-${color}-500 dark:text-${color}-400`}>
+        <Icon size={18} strokeWidth={1.75} />
+      </div>
+      <h3 className="font-bold tracking-wider text-xs uppercase text-slate-500 dark:text-zinc-400">{title}</h3>
     </div>
-    <p className="text-4xl font-extrabold text-white tracking-tight">{count}</p>
+    <p className="text-3xl font-extrabold text-foreground tracking-tight">{count}</p>
   </div>
 );
 
@@ -59,6 +62,7 @@ type PadData = {
   lastOpened?: string;
   burnAfterRead?: boolean;
   readOnly?: boolean;
+  versionCount?: number;
 };
 
 export default function AdminPage() {
@@ -91,7 +95,8 @@ export default function AdminPage() {
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
   const [adminLoggingIn, setAdminLoggingIn] = useState(false);
   const [historyPad, setHistoryPad] = useState<string | null>(null);
-  const [adminTab, setAdminTab] = useState<"landing" | "dashboard" | "pads">("landing");
+  const [isDark, setIsDark] = useState(true);
+  const [adminTab, setAdminTab] = useState<"landing" | "dashboard" | "pads" | "snapshots">("landing");
   const [selectedAdminPad, setSelectedAdminPad] = useState<PadData | null>(null);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [selectedPads, setSelectedPads] = useState<string[]>([]);
@@ -100,6 +105,14 @@ export default function AdminPage() {
   
   const { prompt, confirm, alert: promptAlert, isOpen, config, handleClose } = usePrompt();
   const { toast } = useToast();
+
+  useEffect(() => {
+    const syncDark = () => setIsDark(document.documentElement.classList.contains("dark"));
+    syncDark();
+    const obs = new MutationObserver(syncDark);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     // Verify admin JWT cookie server-side — sessionStorage is not a security boundary
@@ -496,25 +509,32 @@ export default function AdminPage() {
   const readOnlyPadsCount = pads.filter(p => p.readOnly).length;
   const expiringPadsCount = pads.filter(p => p.selfDelete && p.deleteAt && new Date(p.deleteAt).getTime() > Date.now()).length;
   const expiredPadsCount = pads.filter(p => p.selfDelete && p.deleteAt && new Date(p.deleteAt).getTime() <= Date.now()).length;
+  const snapshotPads = pads.filter(p => (p.versionCount || 0) > 0);
+  const totalVersionsCount = snapshotPads.reduce((acc, p) => acc + (p.versionCount || 0), 0);
 
   const recentActivity = [
     ...pads.filter(p => p.lastOpened).map(p => ({ id: p.name + '-pad', type: 'Pad', label: `Pad opened: ${p.name}`, time: new Date(p.lastOpened!).getTime(), icon: FileText, color: 'text-purple-400' })),
-    ...allFiles.map(f => ({ id: f.fileId + '-file', type: 'File', label: `File uploaded: ${f.fileName}`, time: new Date(f.uploadedAt).getTime(), icon: FileIcon, color: 'text-white/90' }))
+    ...allFiles.map(f => ({ id: f.fileId + '-file', type: 'File', label: `File uploaded: ${f.fileName}`, time: new Date(f.uploadedAt).getTime(), icon: FileIcon, color: 'text-emerald-400' }))
   ].sort((a, b) => b.time - a.time).slice(0, 8);
 
   const dbStatus = (pads.length > 0 || allFiles.length > 0) ? "Operational" : "Checking...";
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center font-sans">
-        <p className="text-sm font-mono text-slate-400 animate-pulse">Verifying admin session...</p>
+      <div className="min-h-screen bg-background text-foreground flex items-center justify-center font-sans relative overflow-hidden">
+        <AntigravityParticles isDark={isDark} />
+        <p className="text-sm font-mono text-slate-500 dark:text-zinc-400 animate-pulse relative z-10">Verifying admin session...</p>
       </div>
     );
   }
 
   if (!auth) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center font-sans p-6">
+      <div className="min-h-screen bg-background text-foreground flex items-center justify-center font-sans p-6 relative overflow-hidden">
+        <AntigravityParticles isDark={isDark} />
+        <div className="fixed top-5 right-5 z-20">
+          <ThemeToggle />
+        </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -541,14 +561,14 @@ export default function AdminPage() {
               setAdminLoggingIn(false);
             }
           }}
-          className="w-full max-w-sm glass-frosted border border-white/15 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-4"
+          className="w-full max-w-sm bg-white/88 dark:bg-zinc-950/85 backdrop-blur-2xl border border-slate-900/12 dark:border-white/15 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center gap-4 relative z-10"
         >
-          <div className="w-14 h-14 rounded-2xl glass-clear border border-white/15 flex items-center justify-center">
-            <Shield size={26} className="text-white" />
+          <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 flex items-center justify-center">
+            <Shield size={26} />
           </div>
           <div>
-            <h1 className="text-xl font-extrabold text-white">Admin Command Center</h1>
-            <p className="text-xs text-slate-400 mt-1">Enter your admin password to continue.</p>
+            <h1 className="text-xl font-extrabold">Admin Command Center</h1>
+            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">Enter your admin password to continue.</p>
           </div>
           <input
             type="password"
@@ -556,21 +576,21 @@ export default function AdminPage() {
             onChange={(e) => setAdminPwdInput(e.target.value)}
             placeholder="Admin password"
             autoFocus
-            className="w-full px-4 py-2.5 rounded-xl glass-clear border border-white/15 focus:border-white/40 outline-none text-sm text-white text-center"
+            className="w-full px-4 py-2.5 rounded-2xl bg-slate-900/5 dark:bg-white/8 border border-slate-900/12 dark:border-white/15 focus:border-emerald-500 outline-none text-sm text-center"
           />
-          {adminLoginError && <p className="text-xs text-red-400 font-medium">{adminLoginError}</p>}
+          {adminLoginError && <p className="text-xs text-rose-500 font-medium">{adminLoginError}</p>}
           <div className="flex gap-2 w-full">
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="flex-1 py-2.5 rounded-xl glass-clear border border-white/15 text-xs font-semibold text-slate-300 hover:text-white"
+              className="flex-1 py-2.5 rounded-2xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/15 border border-slate-900/10 dark:border-white/15 text-xs font-semibold"
             >
               Back
             </button>
             <button
               type="submit"
               disabled={adminLoggingIn || !adminPwdInput.trim()}
-              className="flex-1 py-2.5 rounded-xl bg-white text-black font-bold text-xs hover:bg-gray-200 disabled:opacity-50"
+              className="flex-1 py-2.5 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs hover:opacity-90 disabled:opacity-50"
             >
               {adminLoggingIn ? "Signing in..." : "Unlock"}
             </button>
@@ -582,97 +602,102 @@ export default function AdminPage() {
 
   return (
     <ErrorBoundary>
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans relative overflow-hidden transition-colors duration-500">
+    <div className="min-h-screen bg-background text-foreground font-sans relative overflow-hidden transition-colors duration-500">
+      <AntigravityParticles isDark={isDark} />
       <AdminHeartbeat />
-      {/* Deep premium background gradients */}
-      <div className="absolute top-0 left-0 w-[50%] h-[50%] bg-white/[0.03] blur-[150px] rounded-full pointer-events-none animate-pulse-glow" />
-      <div className="absolute bottom-0 right-0 w-[50%] h-[50%] bg-white/[0.03] blur-[150px] rounded-full pointer-events-none animate-pulse-glow" style={{ animationDelay: "2s" }} />
 
       <PromptModal isOpen={isOpen} config={config} onClose={handleClose} />
       {selectedAdminPad && <AdminPadDetails pad={selectedAdminPad} onClose={() => setSelectedAdminPad(null)} />}
       {showAdvancedTools && <AdvancedGlobalTools onClose={() => setShowAdvancedTools(false)} />}
       
-      <header className="fixed top-6 left-1/2 -translate-x-1/2 w-[calc(100%-3rem)] max-w-5xl glass-frosted border border-white/10 rounded-3xl z-50 px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-2xl">
-        <h1 className="text-3xl font-extrabold tracking-tight text-white flex items-center gap-3">
-          <Shield className="text-white" size={30} /> Command Center
+      <header className="fixed top-5 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-6xl bg-white/84 dark:bg-zinc-950/82 backdrop-blur-2xl backdrop-saturate-150 border border-slate-900/10 dark:border-white/12 rounded-3xl z-50 px-6 py-3.5 flex items-center justify-between gap-4 shadow-xl">
+        <h1 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 flex items-center justify-center">
+            <Shield size={18} />
+          </div>
+          <span>Command Center</span>
         </h1>
         
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
           <button
             onClick={() => router.push("/")}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl glass-clear text-slate-300 font-semibold hover:bg-white/10 hover:text-white transition-all border border-white/5 hover:border-white/10"
+            className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/15 font-semibold text-xs transition-all border border-slate-900/10 dark:border-white/12"
           >
-            <Home size={18} />
+            <Home size={15} />
             <span className="hidden sm:inline">Home</span>
           </button>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 pt-32 pb-20 relative z-10">
+      <main className="max-w-7xl mx-auto px-5 pt-28 pb-20 relative z-10">
         
         {adminTab === "landing" && (
-          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-12">
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-10">
             {/* 1. Header */}
-            <div className="flex items-center justify-between">
-              <h1 className="text-3xl font-extrabold text-white tracking-tight">Hello SAM</h1>
-              <button onClick={() => setShowAdvancedTools(true)} className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/10 text-white hover:bg-white/20 transition-colors border border-white/20 font-semibold shadow-lg shadow-white/5">
-                <Settings size={18} /> Advanced Tools
-              </button>
-            </div>
-
-            {/* 2. Counters (1 Row horizontally scrollable on mobile) */}
-            <div className="flex flex-nowrap overflow-x-auto sm:overflow-visible sm:grid sm:grid-cols-4 lg:grid-cols-8 gap-4 pb-4 sm:pb-0 hide-scrollbar">
-              <div onClick={() => { setAdminTab("dashboard"); setFileFilter("all"); }} className="min-w-[140px] flex-shrink-0 cursor-pointer glass-clear border border-white/10 hover:bg-white/10 transition-colors rounded-2xl p-4 flex flex-col items-center justify-center">
-                <span className="text-xs text-slate-400 font-bold uppercase tracking-widest mb-1 text-center">Total Files</span>
-                <span className="text-2xl font-extrabold text-white">{totalFilesCount}</span>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Hello SAM</h1>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">System overview, pads, files & snapshot history</p>
               </div>
-              <div onClick={() => { setAdminTab("pads"); setFilterMode("all"); setShowTrash(false); }} className="min-w-[140px] flex-shrink-0 cursor-pointer glass-clear border border-white/10 hover:bg-white/10 transition-colors rounded-2xl p-4 flex flex-col items-center justify-center">
-                <span className="text-xs text-slate-400 font-bold uppercase tracking-widest mb-1 text-center">Total Pads</span>
-                <span className="text-2xl font-extrabold text-white">{totalPadsCount}</span>
-              </div>
-              <div onClick={() => { setAdminTab("pads"); setFilterMode("locked"); setShowTrash(false); }} className="min-w-[140px] flex-shrink-0 cursor-pointer glass-clear border border-white/10 hover:bg-white/10 transition-colors rounded-2xl p-4 flex flex-col items-center justify-center">
-                <span className="text-xs text-white/90 font-bold uppercase tracking-widest mb-1 text-center">Locked</span>
-                <span className="text-2xl font-extrabold text-white">{lockedPadsCount}</span>
-              </div>
-              <div className="min-w-[140px] flex-shrink-0 glass-clear border border-white/10 rounded-2xl p-4 flex flex-col items-center justify-center">
-                <span className="text-xs text-emerald-400 font-bold uppercase tracking-widest mb-1 text-center">Read Only</span>
-                <span className="text-2xl font-extrabold text-emerald-400">{readOnlyPadsCount}</span>
-              </div>
-              <div className="min-w-[140px] flex-shrink-0 glass-clear border border-white/10 rounded-2xl p-4 flex flex-col items-center justify-center opacity-60">
-                <span className="text-xs text-slate-400 font-bold uppercase tracking-widest mb-1 text-center">Online</span>
-                <span className="text-2xl font-extrabold text-slate-500">—</span>
-              </div>
-              <div className="min-w-[140px] flex-shrink-0 glass-clear border border-white/10 rounded-2xl p-4 flex flex-col items-center justify-center">
-                <span className="text-xs text-orange-400 font-bold uppercase tracking-widest mb-1 text-center">Expiring</span>
-                <span className="text-2xl font-extrabold text-orange-400">{expiringPadsCount}</span>
-              </div>
-              <div className="min-w-[140px] flex-shrink-0 glass-clear border border-white/10 rounded-2xl p-4 flex flex-col items-center justify-center">
-                <span className="text-xs text-rose-400 font-bold uppercase tracking-widest mb-1 text-center">Expired</span>
-                <span className="text-2xl font-extrabold text-rose-400">{expiredPadsCount}</span>
-              </div>
-              <div className="min-w-[140px] flex-shrink-0 glass-clear border border-white/10 rounded-2xl p-4 flex flex-col items-center justify-center opacity-60">
-                <span className="text-xs text-slate-400 font-bold uppercase tracking-widest mb-1 text-center">Versions</span>
-                <span className="text-2xl font-extrabold text-slate-500">—</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setAdminTab("snapshots")}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl hover:scale-[1.02] transition-all border border-slate-900/10 dark:border-white/12 text-xs font-bold shadow-md"
+                >
+                  <Clock size={15} className="text-emerald-500" /> Snapshots ({totalVersionsCount})
+                </button>
+                <button
+                  onClick={() => setShowAdvancedTools(true)}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black hover:opacity-90 transition-all text-xs font-bold shadow-md"
+                >
+                  <Settings size={15} /> Advanced Tools
+                </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* 2. Counters */}
+            <div className="flex flex-nowrap overflow-x-auto sm:overflow-visible sm:grid sm:grid-cols-4 lg:grid-cols-8 gap-3.5 pb-3 sm:pb-0 hide-scrollbar">
+              {[
+                { label: "Total Files", val: totalFilesCount, cls: "text-foreground", onClick: () => { setAdminTab("dashboard"); setFileFilter("all"); } },
+                { label: "Total Pads", val: totalPadsCount, cls: "text-foreground", onClick: () => { setAdminTab("pads"); setFilterMode("all"); setShowTrash(false); } },
+                { label: "Locked", val: lockedPadsCount, cls: "text-sky-500", onClick: () => { setAdminTab("pads"); setFilterMode("locked"); setShowTrash(false); } },
+                { label: "Read Only", val: readOnlyPadsCount, cls: "text-emerald-500" },
+                { label: "Online", val: "Live", cls: "text-emerald-500" },
+                { label: "Expiring", val: expiringPadsCount, cls: "text-amber-500" },
+                { label: "Expired", val: expiredPadsCount, cls: "text-rose-500" },
+                { label: "Snapshots", val: totalVersionsCount, cls: "text-indigo-500", onClick: () => setAdminTab("snapshots") },
+              ].map((c) => (
+                <div
+                  key={c.label}
+                  onClick={c.onClick}
+                  className={`min-w-[130px] flex-shrink-0 bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-4 flex flex-col items-center justify-center shadow-md ${
+                    c.onClick ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-lg transition-all" : ""
+                  }`}
+                >
+                  <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-bold uppercase tracking-widest mb-1 text-center">{c.label}</span>
+                  <span className={`text-2xl font-extrabold ${c.cls}`}>{c.val}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* 3. Recent Activity */}
               <div>
-                <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-white"><Activity size={20} /> Recent Activity</h2>
-                <div className="glass-clear border border-white/10 rounded-3xl p-6 h-64 overflow-y-auto">
+                <h2 className="text-base font-extrabold mb-3 flex items-center gap-2"><Activity size={18} className="text-emerald-500" /> Recent Activity</h2>
+                <div className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-5 h-64 overflow-y-auto shadow-lg">
                   {recentActivity.length === 0 ? (
-                    <p className="text-slate-500 italic text-sm">No recent activity</p>
+                    <p className="text-slate-500 dark:text-zinc-400 italic text-sm">No recent activity</p>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="space-y-3.5">
                       {recentActivity.map((activity, i) => (
                         <div key={activity.id + i} className="flex items-start gap-3">
-                          <div className={`mt-1 p-1.5 rounded-full glass-clear ${activity.color}`}>
+                          <div className={`mt-0.5 p-2 rounded-xl bg-slate-900/5 dark:bg-white/10 ${activity.color}`}>
                             <activity.icon size={14} />
                           </div>
                           <div>
-                            <p className="text-sm text-slate-200"><span className="font-semibold text-slate-400">[{activity.type}]</span> {activity.label}</p>
-                            <p className="text-xs text-slate-500" suppressHydrationWarning>{new Date(activity.time).toLocaleString()}</p>
+                            <p className="text-sm font-medium"><span className="font-bold opacity-60">[{activity.type}]</span> {activity.label}</p>
+                            <p className="text-xs text-slate-500 dark:text-zinc-400" suppressHydrationWarning>{new Date(activity.time).toLocaleString()}</p>
                           </div>
                         </div>
                       ))}
@@ -681,17 +706,17 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              <div className="space-y-8">
+              <div className="space-y-5">
                 {/* 4. Attention Required */}
                 <div>
-                  <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-rose-400"><AlertTriangle size={20} /> Attention Required</h2>
-                  <div className="glass-clear border border-white/10 rounded-3xl p-6">
+                  <h2 className="text-base font-extrabold mb-3 flex items-center gap-2 text-rose-500"><AlertTriangle size={18} /> Attention Required</h2>
+                  <div className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-5 shadow-lg">
                     {expiringPadsCount === 0 && expiredPadsCount === 0 ? (
-                      <p className="text-emerald-400 font-medium flex items-center gap-2"><Check size={18} /> Everything looks good</p>
+                      <p className="text-emerald-500 font-bold text-sm flex items-center gap-2"><Check size={17} /> Everything looks good</p>
                     ) : (
-                      <div className="space-y-2">
-                        {expiringPadsCount > 0 && <p className="text-orange-400 flex items-center gap-2">⚠ {expiringPadsCount} pad{expiringPadsCount !== 1 ? 's' : ''} expire soon</p>}
-                        {expiredPadsCount > 0 && <p className="text-rose-400 flex items-center gap-2">⚠ {expiredPadsCount} pad{expiredPadsCount !== 1 ? 's' : ''} have expired</p>}
+                      <div className="space-y-2 text-sm font-medium">
+                        {expiringPadsCount > 0 && <p className="text-amber-500 flex items-center gap-2">⚠ {expiringPadsCount} pad{expiringPadsCount !== 1 ? 's' : ''} expire soon</p>}
+                        {expiredPadsCount > 0 && <p className="text-rose-500 flex items-center gap-2">⚠ {expiredPadsCount} pad{expiredPadsCount !== 1 ? 's' : ''} have expired</p>}
                       </div>
                     )}
                   </div>
@@ -699,121 +724,192 @@ export default function AdminPage() {
 
                 {/* 5 & 6. System Status and Admin Session */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="glass-clear border border-white/10 rounded-3xl p-5">
-                    <h3 className="text-sm font-bold uppercase tracking-widest text-slate-400 mb-3">System Status</h3>
-                    <div className="space-y-2 text-sm">
-                      <p className="text-slate-300 flex items-center gap-2">
-                        <span className={dbStatus === "Operational" ? "text-emerald-400" : "text-amber-400"}>●</span> 
+                  <div className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-5 shadow-lg">
+                    <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500 dark:text-zinc-400 mb-3">System Status</h3>
+                    <div className="space-y-2 text-xs font-medium">
+                      <p className="flex items-center gap-2">
+                        <span className={dbStatus === "Operational" ? "text-emerald-500" : "text-amber-500"}>●</span> 
                         Database — {dbStatus}
                       </p>
-                      <p className="text-slate-300 flex items-center gap-2">
-                        <span className={dbStatus === "Operational" ? "text-emerald-400" : "text-amber-400"}>●</span> 
+                      <p className="flex items-center gap-2">
+                        <span className={dbStatus === "Operational" ? "text-emerald-500" : "text-amber-500"}>●</span> 
                         Storage — {dbStatus}
                       </p>
-                      <p className="text-slate-300 flex items-center gap-2"><span className="text-emerald-400">●</span> Authentication — Operational</p>
-                      <p className="text-slate-300 flex items-center gap-2"><span className="text-emerald-400">●</span> Synchronization — Operational</p>
+                      <p className="flex items-center gap-2"><span className="text-emerald-500">●</span> Authentication — Operational</p>
+                      <p className="flex items-center gap-2"><span className="text-emerald-500">●</span> Synchronization — Operational</p>
                     </div>
                   </div>
 
-                  <div className="glass-clear border border-white/10 rounded-3xl p-5">
-                    <h3 className="text-sm font-bold uppercase tracking-widest text-slate-400 mb-3">Admin Session</h3>
-                    <div className="space-y-2 text-sm">
-                      <p className="text-emerald-400 font-medium">Session: Active</p>
-                      <p className="text-slate-400">Session started: {new Date().toLocaleTimeString()}</p>
+                  <div className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-5 shadow-lg">
+                    <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500 dark:text-zinc-400 mb-3">Admin Session</h3>
+                    <div className="space-y-2 text-xs font-medium">
+                      <p className="text-emerald-500 font-bold">Session: Active</p>
+                      <p className="text-slate-500 dark:text-zinc-400">Started: {new Date().toLocaleTimeString()}</p>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 pt-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-2">
               <button 
                 onClick={() => setAdminTab("dashboard")}
-                className="group relative overflow-hidden rounded-3xl bg-white/[0.04] border border-white/10 p-8 text-left hover:bg-white/[0.08] hover:border-white/20 transition-all duration-300 hover:-translate-y-1"
+                className="group rounded-3xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 p-6 text-left hover:shadow-xl transition-all duration-300 hover:-translate-y-1 shadow-lg"
               >
-                <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full blur-3xl -mr-10 -mt-10 group-hover:bg-white/10 transition-all" />
-                <h3 className="text-3xl font-extrabold text-white mb-2 flex items-center gap-3"><Folder size={32} /> Files</h3>
-                <p className="text-white/70">Open Command Center</p>
+                <div className="w-11 h-11 rounded-2xl bg-sky-500/15 text-sky-500 flex items-center justify-center mb-4">
+                  <Folder size={22} />
+                </div>
+                <h3 className="text-xl font-extrabold mb-1">Files</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">Open File Command Center</p>
               </button>
               
               <button 
                 onClick={() => setAdminTab("pads")}
-                className="group relative overflow-hidden rounded-3xl bg-white/[0.04] border border-white/10 p-8 text-left hover:bg-white/[0.08] hover:border-white/20 transition-all duration-300 hover:-translate-y-1"
+                className="group rounded-3xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 p-6 text-left hover:shadow-xl transition-all duration-300 hover:-translate-y-1 shadow-lg"
               >
-                <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full blur-3xl -mr-10 -mt-10 group-hover:bg-white/10 transition-all" />
-                <h3 className="text-3xl font-extrabold text-white mb-2 flex items-center gap-3"><FileText size={32} /> Pads</h3>
-                <p className="text-white/70">Open Pad Manager</p>
+                <div className="w-11 h-11 rounded-2xl bg-purple-500/15 text-purple-500 flex items-center justify-center mb-4">
+                  <FileText size={22} />
+                </div>
+                <h3 className="text-xl font-extrabold mb-1">Pads</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">Open Pad Manager</p>
+              </button>
+
+              <button 
+                onClick={() => setAdminTab("snapshots")}
+                className="group rounded-3xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 p-6 text-left hover:shadow-xl transition-all duration-300 hover:-translate-y-1 shadow-lg"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center mb-4">
+                  <Clock size={22} />
+                </div>
+                <h3 className="text-xl font-extrabold mb-1">Snapshots</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">{totalVersionsCount} saved versions</p>
               </button>
 
               <button 
                 onClick={() => router.push("/admin/activity")}
-                className="group relative overflow-hidden rounded-3xl bg-white/[0.04] border border-white/10 p-8 text-left hover:bg-white/[0.08] hover:border-white/20 transition-all duration-300 hover:-translate-y-1"
+                className="group rounded-3xl bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 p-6 text-left hover:shadow-xl transition-all duration-300 hover:-translate-y-1 shadow-lg"
               >
-                <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full blur-3xl -mr-10 -mt-10 group-hover:bg-white/10 transition-all" />
-                <h3 className="text-3xl font-extrabold text-white mb-2 flex items-center gap-3"><Activity size={32} /> Activity</h3>
-                <p className="text-white/70">Historical Sessions</p>
-              </button>
-
-              <button 
-                onClick={() => setShowAdvancedTools(true)}
-                className="group relative overflow-hidden rounded-3xl bg-slate-800/40 border border-slate-500/20 p-8 text-left hover:bg-slate-800/60 hover:border-slate-500/40 transition-all duration-300 hover:-translate-y-1"
-              >
-                <div className="absolute top-0 right-0 w-32 h-32 bg-slate-500/10 rounded-full blur-3xl -mr-10 -mt-10 group-hover:bg-slate-500/20 transition-all" />
-                <h3 className="text-3xl font-extrabold text-slate-300 mb-2 flex items-center gap-3"><Settings size={32} /> Settings</h3>
-                <p className="text-slate-400/70">Advanced Tools</p>
+                <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mb-4">
+                  <Activity size={22} />
+                </div>
+                <h3 className="text-xl font-extrabold mb-1">Activity</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">Historical Sessions</p>
               </button>
             </div>
+          </div>
+        )}
+
+        {adminTab === "snapshots" && (
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setAdminTab("landing")}
+                className="p-2 rounded-full bg-white/84 dark:bg-zinc-900/82 border border-slate-900/10 dark:border-white/12 hover:scale-105 transition"
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <div>
+                <h2 className="text-xl font-extrabold flex items-center gap-2">
+                  <Clock size={22} className="text-emerald-500" /> Pad Snapshots & Time Machine
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  {snapshotPads.length} pads with {totalVersionsCount} saved snapshots
+                </p>
+              </div>
+            </div>
+
+            {snapshotPads.length === 0 ? (
+              <div className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+                No snapshots saved yet across any pad.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {snapshotPads.map((pad) => (
+                  <div
+                    key={pad.name}
+                    className="bg-white/84 dark:bg-zinc-900/82 backdrop-blur-xl border border-slate-900/10 dark:border-white/12 rounded-3xl p-6 shadow-lg flex flex-col gap-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+                          <Clock size={18} />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-base font-extrabold truncate">#{pad.name}</h3>
+                          <p className="text-xs text-slate-500 dark:text-zinc-400">
+                            {pad.versionCount} snapshot{pad.versionCount === 1 ? "" : "s"}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => managePad(pad.name)}
+                        className="p-2 rounded-xl bg-slate-900/5 dark:bg-white/8 hover:opacity-80"
+                        title="Open Pad"
+                      >
+                        <ExternalLink size={15} />
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => setHistoryPad(pad.name)}
+                      className="w-full py-2.5 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold transition"
+                    >
+                      Inspect & Restore Snapshots
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {adminTab === "dashboard" && (
           <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
             <div className="flex items-center gap-4 mb-6">
-              <button onClick={() => setAdminTab("landing")} className="p-2 hover:bg-white/10 rounded-full text-slate-400 hover:text-white transition"><ArrowLeft size={20} /></button>
-              <h2 className="text-xl font-bold flex items-center gap-2 text-white"><Database size={24} /> Storage Metrics</h2>
+              <button onClick={() => setAdminTab("landing")} className="p-2 rounded-full bg-white/84 dark:bg-zinc-900/82 border border-slate-900/10 dark:border-white/12 hover:scale-105 transition"><ArrowLeft size={20} /></button>
+              <h2 className="text-xl font-extrabold flex items-center gap-2"><Database size={22} className="text-sky-500" /> Storage Metrics</h2>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-12">
-              <StatCard icon={FileIcon} title="Total Files" count={fileStats.totalFiles} color="white" onClick={() => setFileFilter("all")} active={fileFilter === "all"} />
-              <StatCard icon={Database} title="Storage Used" count={`${(fileStats.storageUsed / 1024 / 1024).toFixed(2)} MB`} color="white" />
+              <StatCard icon={FileIcon} title="Total Files" count={fileStats.totalFiles} color="sky" onClick={() => setFileFilter("all")} active={fileFilter === "all"} />
+              <StatCard icon={Database} title="Storage Used" count={`${(fileStats.storageUsed / 1024 / 1024).toFixed(2)} MB`} color="emerald" />
               <StatCard icon={FileText} title="PDFs" count={fileStats.pdfs} color="purple" onClick={() => setFileFilter("pdfs")} active={fileFilter === "pdfs"} />
               <StatCard icon={ImageIcon} title="Images" count={fileStats.images} color="pink" onClick={() => setFileFilter("images")} active={fileFilter === "images"} />
-              <StatCard icon={FileText} title="Documents" count={fileStats.documents} color="green" onClick={() => setFileFilter("documents")} active={fileFilter === "documents"} />
-              <StatCard icon={Archive} title="Archives" count={fileStats.archives} color="orange" onClick={() => setFileFilter("archives")} active={fileFilter === "archives"} />
+              <StatCard icon={FileText} title="Documents" count={fileStats.documents} color="emerald" onClick={() => setFileFilter("documents")} active={fileFilter === "documents"} />
+              <StatCard icon={Archive} title="Archives" count={fileStats.archives} color="amber" onClick={() => setFileFilter("archives")} active={fileFilter === "archives"} />
             </div>
 
-            <h2 className="text-2xl font-extrabold mb-6 flex items-center gap-3 text-purple-400 tracking-tight mt-16"><Database size={26} /> Global File Index {fileFilter !== "all" && <span className="text-sm font-medium text-purple-300/50 bg-purple-500/10 px-3 py-1 rounded-full ml-2">Filtered: {fileFilter}</span>}</h2>
-            <div className="glass-frosted border border-white/10 rounded-[2rem] overflow-hidden shadow-2xl">
+            <h2 className="text-xl font-extrabold mb-4 flex items-center gap-2.5 tracking-tight mt-10"><Database size={22} className="text-purple-500" /> Global File Index {fileFilter !== "all" && <span className="text-xs font-bold text-purple-500 bg-purple-500/10 px-3 py-1 rounded-full ml-2">Filtered: {fileFilter}</span>}</h2>
+            <div className="bg-white/85 dark:bg-zinc-900/82 backdrop-blur-2xl border border-slate-900/10 dark:border-white/12 rounded-3xl overflow-hidden shadow-xl">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-black/40 text-slate-400 text-xs uppercase tracking-widest">
-                      <th className="p-5 font-bold">Name</th>
-                      <th className="p-5 font-bold">Pad</th>
-                      <th className="p-5 font-bold">Type</th>
-                      <th className="p-5 font-bold">Size</th>
-                      <th className="p-5 font-bold">Uploaded</th>
-                      <th className="p-5 font-bold">Views</th>
-                      <th className="p-5 font-bold text-right pr-8">Actions</th>
+                    <tr className="bg-slate-900/5 dark:bg-black/40 text-slate-500 dark:text-zinc-400 text-xs uppercase tracking-widest">
+                      <th className="p-4 font-bold">Name</th>
+                      <th className="p-4 font-bold">Pad</th>
+                      <th className="p-4 font-bold">Type</th>
+                      <th className="p-4 font-bold">Size</th>
+                      <th className="p-4 font-bold">Uploaded</th>
+                      <th className="p-4 font-bold">Views</th>
+                      <th className="p-4 font-bold text-right pr-6">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/5">
+                  <tbody className="divide-y divide-slate-900/8 dark:divide-white/8">
                     {filteredFiles.slice(0, 50).map(file => (
-                      <tr key={file.fileId} className="hover:glass-clear transition-colors group">
-                        <td className="p-5 flex items-center gap-4">
-                          <div className="p-2.5 glass-clear rounded-xl text-white group-hover:scale-110 group-hover:bg-white/20 transition-all">{getFileIcon(file.fileType)}</div>
-                          <span className="font-semibold text-slate-200 truncate max-w-[200px]" title={file.fileName}>{file.fileName}</span>
+                      <tr key={file.fileId} className="hover:bg-slate-900/4 dark:hover:bg-white/5 transition-colors group">
+                        <td className="p-4 flex items-center gap-3">
+                          <div className="p-2 bg-slate-900/5 dark:bg-white/10 rounded-xl group-hover:scale-105 transition-all">{getFileIcon(file.fileType)}</div>
+                          <span className="font-semibold truncate max-w-[200px]" title={file.fileName}>{file.fileName}</span>
                         </td>
-                        <td className="p-5 text-white/90 font-mono text-sm cursor-pointer hover:text-white transition-colors" onClick={() => managePad(file.padId)}>{file.padId}</td>
-                        <td className="p-5 text-slate-400 text-sm">{file.fileType.split('/')[1] || file.fileType}</td>
-                        <td className="p-5 text-slate-400 font-mono text-sm">{(file.fileSize / 1024 / 1024).toFixed(2)} MB</td>
-                        <td className="p-5 text-slate-400 text-sm">{new Date(file.uploadedAt).toLocaleDateString()}</td>
-                        <td className="p-5 text-slate-400 font-mono text-sm">{file.totalViews || 0}</td>
-                        <td className="p-5 text-right pr-6">
-                          <button onClick={() => managePad(file.padId)} className="p-2 text-white hover:bg-white/10 rounded-xl transition-colors mr-2" title="Jump to Pad to View">
-                            <ExternalLink size={18} />
+                        <td className="p-4 font-mono text-sm cursor-pointer hover:underline" onClick={() => managePad(file.padId)}>{file.padId}</td>
+                        <td className="p-4 text-slate-500 dark:text-zinc-400 text-sm">{file.fileType.split('/')[1] || file.fileType}</td>
+                        <td className="p-4 text-slate-500 dark:text-zinc-400 font-mono text-sm">{(file.fileSize / 1024 / 1024).toFixed(2)} MB</td>
+                        <td className="p-4 text-slate-500 dark:text-zinc-400 text-sm">{new Date(file.uploadedAt).toLocaleDateString()}</td>
+                        <td className="p-4 text-slate-500 dark:text-zinc-400 font-mono text-sm">{file.totalViews || 0}</td>
+                        <td className="p-4 text-right pr-6">
+                          <button onClick={() => managePad(file.padId)} className="p-2 hover:bg-slate-900/8 dark:hover:bg-white/10 rounded-xl transition-colors mr-1" title="Jump to Pad to View">
+                            <ExternalLink size={16} />
                           </button>
-                          <button onClick={() => deleteGlobalFile(file)} className="p-2 text-rose-400 hover:bg-rose-500/20 rounded-xl transition-colors" title="Delete File">
-                            <Trash size={18} />
+                          <button onClick={() => deleteGlobalFile(file)} className="p-2 text-rose-500 hover:bg-rose-500/15 rounded-xl transition-colors" title="Delete File">
+                            <Trash size={16} />
                           </button>
                         </td>
                       </tr>
@@ -965,7 +1061,7 @@ export default function AdminPage() {
               {filteredPads.map((pad) => (
                   <div
                   key={pad.name}
-                  className={`bg-slate-900/40 backdrop-blur-2xl border rounded-[2rem] p-8 shadow-xl hover:shadow-[0_20px_40px_-15px_rgba(0,0,0,0.5)] hover:-translate-y-2 transition-all duration-500 flex flex-col group relative overflow-hidden ${pad.isTrashed ? 'border-rose-500/30 bg-rose-950/10' : 'border-white/10 hover:border-white/30'}`}
+                  className={`bg-white/85 dark:bg-zinc-900/82 backdrop-blur-2xl border rounded-3xl p-6 shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col group relative overflow-hidden ${pad.isTrashed ? 'border-rose-500/40 bg-rose-500/5' : 'border-slate-900/10 dark:border-white/12'}`}
                 >
                   {/* Glass highlight effect on hover */}
                   <div className="absolute inset-0 bg-gradient-to-b from-white/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
@@ -991,7 +1087,7 @@ export default function AdminPage() {
                   </div>
 
                   <div className="flex items-start justify-between mb-4 pl-8">
-                    <h2 className="text-2xl font-bold break-all flex-1 pr-4 line-clamp-1 text-white group-hover:text-white transition-colors">
+                    <h2 className="text-xl font-extrabold break-all flex-1 pr-4 line-clamp-1">
                       {pad.name}
                     </h2>
                     <div className="flex flex-col gap-2 shrink-0">
