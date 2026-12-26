@@ -43,7 +43,18 @@ export default function ConnectThemeModal({
   const activeWallpaper = isThread ? threadConfig.wallpaper : globalConfig.wallpaper;
   const activeBlur = isThread ? (threadConfig.blurPx ?? 0) : globalConfig.blurPx;
   const activeDim = isThread ? (threadConfig.dimOpacity ?? 0.25) : globalConfig.dimOpacity;
+  const activePosX = isThread ? (threadConfig.posX ?? 50) : (globalConfig.posX ?? 50);
+  const activePosY = isThread ? (threadConfig.posY ?? 50) : (globalConfig.posY ?? 50);
+  const activeScale = isThread ? (threadConfig.scale ?? 100) : (globalConfig.scale ?? 100);
   const activeCustomUrl = isThread ? threadConfig.customImageUrl : globalConfig.customImageUrl;
+
+  const updateField = (patch: Partial<ConnectBackgroundConfig & ThreadThemeConfig>) => {
+    if (isThread) {
+      onChangeThread({ ...threadConfig, ...patch });
+    } else {
+      onChangeGlobal({ ...globalConfig, ...patch });
+    }
+  };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.files?.[0];
@@ -237,9 +248,110 @@ export default function ConnectThemeModal({
             </div>
           </div>
 
-          {/* Blur & Dim Sliders */}
+          {/* Blur, Dim & X/Y Axis Controls */}
           {activeWallpaper !== "particles" && activeWallpaper !== "inherit" && (
             <div className="space-y-3 p-3.5 rounded-2xl glass-clear border border-slate-300/50 dark:border-white/10">
+              {activeWallpaper === "custom" && activeCustomUrl && (
+                <div className="space-y-2.5 pb-2 border-b border-white/10">
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span>Desktop Wallpaper Position (X / Y)</span>
+                    <button
+                      type="button"
+                      onClick={() => updateField({ posX: 50, posY: 50, scale: 100 })}
+                      className="text-[10px] font-semibold text-emerald-500 hover:underline flex items-center gap-1"
+                    >
+                      <RotateCcw size={10} /> Center
+                    </button>
+                  </div>
+
+                  {/* Interactive Drag-to-Position Preview */}
+                  <div
+                    className="relative h-28 w-full rounded-2xl overflow-hidden border border-white/20 cursor-crosshair select-none"
+                    title="Click or drag to adjust X / Y position"
+                    onMouseDown={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const updateFromEvent = (clientX: number, clientY: number) => {
+                        const x = Math.max(0, Math.min(100, Math.round(((clientX - rect.left) / rect.width) * 100)));
+                        const y = Math.max(0, Math.min(100, Math.round(((clientY - rect.top) / rect.height) * 100)));
+                        updateField({ posX: x, posY: y });
+                      };
+                      updateFromEvent(e.clientX, e.clientY);
+                      const onMove = (ev: MouseEvent) => updateFromEvent(ev.clientX, ev.clientY);
+                      const onUp = () => {
+                        window.removeEventListener("mousemove", onMove);
+                        window.removeEventListener("mouseup", onUp);
+                      };
+                      window.addEventListener("mousemove", onMove);
+                      window.addEventListener("mouseup", onUp);
+                    }}
+                  >
+                    <div
+                      className="absolute inset-0 bg-cover"
+                      style={{
+                        backgroundImage: `url(${activeCustomUrl})`,
+                        backgroundPosition: `${activePosX}% ${activePosY}%`,
+                        transform: `scale(${activeScale / 100})`,
+                        filter: activeBlur ? `blur(${activeBlur}px)` : undefined,
+                      }}
+                    />
+                    <div
+                      className="absolute inset-0"
+                      style={{ backgroundColor: `rgba(0,0,0,${activeDim})` }}
+                    />
+                    <div
+                      className="absolute w-3.5 h-3.5 -ml-1.5 -mt-1.5 rounded-full border-2 border-white bg-emerald-500 shadow pointer-events-none"
+                      style={{ left: `${activePosX}%`, top: `${activePosY}%` }}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] font-semibold">
+                        <span>X Axis</span>
+                        <span className="font-mono">{activePosX}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={activePosX}
+                        onChange={(e) => updateField({ posX: Number(e.target.value) })}
+                        className="w-full accent-emerald-500"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] font-semibold">
+                        <span>Y Axis</span>
+                        <span className="font-mono">{activePosY}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={activePosY}
+                        onChange={(e) => updateField({ posY: Number(e.target.value) })}
+                        className="w-full accent-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] font-semibold">
+                      <span>Zoom / Scale</span>
+                      <span className="font-mono">{activeScale}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={100}
+                      max={200}
+                      value={activeScale}
+                      onChange={(e) => updateField({ scale: Number(e.target.value) })}
+                      className="w-full accent-emerald-500"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1">
                 <div className="flex justify-between text-[11px] font-semibold">
                   <span>Wallpaper Blur</span>
@@ -250,11 +362,7 @@ export default function ConnectThemeModal({
                   min={0}
                   max={20}
                   value={activeBlur}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (isThread) onChangeThread({ ...threadConfig, blurPx: val });
-                    else onChangeGlobal({ ...globalConfig, blurPx: val });
-                  }}
+                  onChange={(e) => updateField({ blurPx: Number(e.target.value) })}
                   className="w-full accent-emerald-500"
                 />
               </div>
@@ -268,11 +376,7 @@ export default function ConnectThemeModal({
                   min={0}
                   max={85}
                   value={Math.round(activeDim * 100)}
-                  onChange={(e) => {
-                    const val = Number(e.target.value) / 100;
-                    if (isThread) onChangeThread({ ...threadConfig, dimOpacity: val });
-                    else onChangeGlobal({ ...globalConfig, dimOpacity: val });
-                  }}
+                  onChange={(e) => updateField({ dimOpacity: Number(e.target.value) / 100 })}
                   className="w-full accent-emerald-500"
                 />
               </div>

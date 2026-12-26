@@ -164,6 +164,9 @@ export interface ConnectBackgroundConfig {
   customImageUrl?: string;
   blurPx: number;
   dimOpacity: number;
+  posX?: number;
+  posY?: number;
+  scale?: number;
 }
 
 export interface ThreadThemeConfig {
@@ -172,6 +175,9 @@ export interface ThreadThemeConfig {
   accent: BubbleAccentId;
   blurPx?: number;
   dimOpacity?: number;
+  posX?: number;
+  posY?: number;
+  scale?: number;
 }
 
 export const QUICK_EMOJIS = [

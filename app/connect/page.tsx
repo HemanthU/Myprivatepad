@@ -1071,6 +1071,18 @@ export default function PadXConnectPage() {
     activeThread && activeThreadTheme.wallpaper !== "inherit"
       ? activeThreadTheme.dimOpacity ?? 0.25
       : globalBg.dimOpacity;
+  const effectivePosX =
+    activeThread && activeThreadTheme.wallpaper !== "inherit"
+      ? activeThreadTheme.posX ?? 50
+      : globalBg.posX ?? 50;
+  const effectivePosY =
+    activeThread && activeThreadTheme.wallpaper !== "inherit"
+      ? activeThreadTheme.posY ?? 50
+      : globalBg.posY ?? 50;
+  const effectiveScale =
+    activeThread && activeThreadTheme.wallpaper !== "inherit"
+      ? activeThreadTheme.scale ?? 100
+      : globalBg.scale ?? 100;
 
   const renderBackgroundLayer = () => {
     if (effectiveWallpaper === "particles") {
@@ -1080,9 +1092,11 @@ export default function PadXConnectPage() {
       return (
         <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
           <div
-            className="absolute inset-0 bg-cover bg-center scale-105"
+            className="absolute inset-0 bg-cover"
             style={{
               backgroundImage: `url(${effectiveCustomImg})`,
+              backgroundPosition: `${effectivePosX}% ${effectivePosY}%`,
+              transform: `scale(${effectiveScale / 100})`,
               filter: effectiveBlur ? `blur(${effectiveBlur}px)` : undefined,
             }}
           />
