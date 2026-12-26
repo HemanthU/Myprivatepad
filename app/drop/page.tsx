@@ -887,9 +887,16 @@ export default function DropHubPage() {
         )}
       </div>
 
-      {/* Bottom-Right Stacked Options: Devices, Rooms, History */}
+      {/* Bottom-Right Stacked Options: Connect, Devices, Rooms, History */}
       {!dropSession && (
         <div className="fixed bottom-5 right-4 z-30 flex flex-col items-end gap-2">
+          <button
+            type="button"
+            onClick={() => router.push("/connect")}
+            className="px-3.5 py-2 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-all"
+          >
+            <Radio size={14} /> <span>Connect</span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === "devices" ? null : "devices")}
