@@ -1945,17 +1945,26 @@ export default function PadXConnectPage() {
                                 </div>
                               ) : m.type === "remote" ? (
                                 <div
-                                  className={`rounded-2xl p-3.5 border shadow-md space-y-2 ${
+                                  className={`w-72 rounded-3xl p-4 border shadow-lg space-y-3 ${
                                     isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
-                                  <p className="text-xs font-extrabold flex items-center gap-1.5">
-                                    <MousePointer2 size={14} className="text-emerald-400" />
-                                    {m.fileName || "AnyDesk Remote Session"}
-                                  </p>
-                                  <p className="text-[10px] font-mono opacity-80">
-                                    CODE: {m.dropCode} • Audio + Control
-                                  </p>
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
+                                      <MousePointer2 size={18} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-extrabold truncate">
+                                        {m.fileName || "AnyDesk Remote Session"}
+                                      </p>
+                                      <div className="flex items-center gap-1.5 mt-0.5">
+                                        <span className="px-2 py-0.5 rounded-full bg-black/20 font-mono text-[10px] font-bold">
+                                          {m.dropCode}
+                                        </span>
+                                        <span className="text-[10px] opacity-75">Audio + Control</span>
+                                      </div>
+                                    </div>
+                                  </div>
                                   {!isMine && m.dropCode && (
                                     <button
                                       onClick={() =>
@@ -1964,40 +1973,59 @@ export default function PadXConnectPage() {
                                           title: `${m.senderName} • Remote Screen`,
                                         })
                                       }
-                                      className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                                      className="w-full py-2 px-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
                                     >
-                                      <MousePointer2 size={12} /> Control Screen
+                                      <MousePointer2 size={13} /> Control Screen
                                     </button>
                                   )}
+                                  <div className="flex items-center justify-end gap-1 opacity-70 text-[9px] font-mono">
+                                    <span>{timeStr}</span>
+                                  </div>
                                 </div>
                               ) : m.type === "live" ? (
                                 <div
-                                  className={`rounded-2xl p-3.5 border shadow-md space-y-2 ${
+                                  className={`w-68 rounded-3xl p-4 border shadow-lg space-y-3 ${
                                     isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
-                                  <p className="text-xs font-bold flex items-center gap-1.5">
-                                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                                    {m.fileName || "Live Stream"}
-                                  </p>
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-2xl bg-red-500/20 border border-red-400/30 text-red-400 flex items-center justify-center shrink-0">
+                                      <Video size={18} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-extrabold flex items-center gap-1.5 truncate">
+                                        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
+                                        {m.fileName || "Live Stream"}
+                                      </p>
+                                      <p className="text-[10px] font-mono opacity-75 mt-0.5">
+                                        CODE: {m.dropCode}
+                                      </p>
+                                    </div>
+                                  </div>
                                   {!isMine && m.dropCode && (
                                     <button
                                       onClick={() => router.push(`/drop/${m.dropCode}`)}
-                                      className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold"
+                                      className="w-full py-2 px-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold transition"
                                     >
                                       Watch Live
                                     </button>
                                   )}
+                                  <div className="flex items-center justify-end gap-1 opacity-70 text-[9px] font-mono">
+                                    <span>{timeStr}</span>
+                                  </div>
                                 </div>
                               ) : m.type === "poll" && m.pollOptions ? (
                                 <div
-                                  className={`w-64 rounded-2xl p-3.5 border shadow-md space-y-2.5 ${
+                                  className={`w-72 rounded-3xl p-4 border shadow-lg space-y-3 ${
                                     isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
-                                  <p className="text-xs font-extrabold flex items-center gap-1.5">
-                                    <BarChart2 size={14} /> {m.pollQuestion}
-                                  </p>
+                                  <div className="flex items-start gap-2.5">
+                                    <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 shrink-0">
+                                      <BarChart2 size={15} />
+                                    </div>
+                                    <p className="text-xs font-extrabold leading-snug pt-0.5">{m.pollQuestion}</p>
+                                  </div>
                                   <div className="space-y-1.5">
                                     {(() => {
                                       const totalVotes = m.pollOptions.reduce((s, o) => s + o.votes.length, 0);
@@ -2008,8 +2036,8 @@ export default function PadXConnectPage() {
                                           <button
                                             key={idx}
                                             onClick={() => handleVotePoll(m, idx)}
-                                            className={`w-full text-left p-2 rounded-xl border text-[11px] relative overflow-hidden transition ${
-                                              voted ? "border-current/50 bg-white/15 font-bold" : "border-current/15 bg-black/10"
+                                            className={`w-full text-left p-2.5 rounded-2xl border text-[11px] relative overflow-hidden transition ${
+                                              voted ? "border-current/60 bg-white/15 font-bold" : "border-current/15 bg-black/10"
                                             }`}
                                           >
                                             <div
@@ -2017,13 +2045,20 @@ export default function PadXConnectPage() {
                                               style={{ width: `${pct}%` }}
                                             />
                                             <div className="relative flex justify-between gap-2">
-                                              <span className="truncate">{opt.text}</span>
+                                              <span className="truncate flex items-center gap-1.5">
+                                                {voted && <Check size={11} className="shrink-0" />}
+                                                {opt.text}
+                                              </span>
                                               <span className="font-mono shrink-0">{opt.votes.length} ({pct}%)</span>
                                             </div>
                                           </button>
                                         );
                                       });
                                     })()}
+                                  </div>
+                                  <div className="flex items-center justify-between opacity-70 text-[9px] font-mono">
+                                    <span>{m.pollOptions.reduce((s, o) => s + o.votes.length, 0)} votes</span>
+                                    <span>{timeStr}</span>
                                   </div>
                                 </div>
                               ) : m.type === "drop" && isImageDropMessage(m) ? (
@@ -2081,22 +2116,34 @@ export default function PadXConnectPage() {
                                 })()
                               ) : m.type === "drop" ? (
                                 <div
-                                  className={`rounded-2xl p-3.5 border shadow-md space-y-2 ${
+                                  className={`w-72 rounded-3xl p-4 border shadow-lg space-y-3 ${
                                     isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
-                                  <p className="text-xs font-bold truncate">{m.fileName}</p>
-                                  <p className="text-[10px] font-mono opacity-75">
-                                    {m.fileSize ? formatSize(m.fileSize) : ""} • CODE: {m.dropCode}
-                                  </p>
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-2xl bg-sky-500/20 border border-sky-400/30 text-sky-400 flex items-center justify-center shrink-0">
+                                      <FileText size={18} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-extrabold truncate">{m.fileName}</p>
+                                      <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono opacity-80">
+                                        {m.fileSize ? <span>{formatSize(m.fileSize)}</span> : null}
+                                        <span>•</span>
+                                        <span className="px-1.5 py-0.5 rounded bg-black/20 font-bold">{m.dropCode}</span>
+                                      </div>
+                                    </div>
+                                  </div>
                                   {!isMine && m.dropCode && (
                                     <button
                                       onClick={() => router.push(`/drop/${m.dropCode}`)}
-                                      className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                                      className="w-full py-2 px-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
                                     >
-                                      <Download size={12} /> Download File
+                                      <Download size={13} /> Download File
                                     </button>
                                   )}
+                                  <div className="flex items-center justify-end gap-1 opacity-70 text-[9px] font-mono">
+                                    <span>{timeStr}</span>
+                                  </div>
                                 </div>
                               ) : (
                                 <div

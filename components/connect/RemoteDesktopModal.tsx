@@ -17,6 +17,7 @@ import {
   Clipboard,
   Loader2,
   Maximize2,
+  Minimize2,
   Monitor,
   MousePointer2,
   Send,
@@ -52,8 +53,19 @@ export default function RemoteDesktopModal({
   const [streamPaused, setStreamPaused] = useState(false);
   const [controlEnabled, setControlEnabled] = useState(true);
   const [audioMuted, setAudioMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [clipDraft, setClipDraft] = useState("");
   const [lastSyncedClip, setLastSyncedClip] = useState<string | null>(null);
+
+  const touchStartRef = useRef<{ x: number; y: number; nx: number; ny: number; time: number; moved: boolean } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTouchCoordsRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   useEffect(() => {
     if (!open || !dropCode) return;
@@ -157,16 +169,41 @@ export default function RemoteDesktopModal({
     }
   };
 
-  const getNormalizedCoords = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+  const getNormalizedCoords = (clientX: number, clientY: number, el: HTMLDivElement) => {
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
     return { x, y };
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      const el = containerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+      if (el?.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el?.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      } else {
+        const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+        vid?.webkitEnterFullscreen?.();
+      }
+    } catch {
+      toast("Fullscreen blocked by browser.", "info");
+    }
+  };
+
+  const tapKey = (vk: number, code: string, key: string) => {
+    sendReliable({ type: "keydown", vk, code, key });
+    sendReliable({ type: "keyup", vk, code, key });
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!controlEnabled || status !== "connected") return;
-    pendingMoveRef.current = getNormalizedCoords(e);
+    pendingMoveRef.current = getNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
     if (!rafRef.current) {
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = 0;
@@ -274,11 +311,11 @@ export default function RemoteDesktopModal({
           </button>
 
           <button
-            onClick={() => containerRef.current?.requestFullscreen?.().catch(() => {})}
+            onClick={toggleFullscreen}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15"
-            title="Fullscreen"
+            title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
           >
-            <Maximize2 size={15} />
+            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
 
           <button
@@ -313,20 +350,76 @@ export default function RemoteDesktopModal({
         )}
 
         <div
-          className={`relative max-w-full max-h-full flex items-center justify-center ${
+          className={`relative max-w-full max-h-full flex items-center justify-center touch-none ${
             controlEnabled ? "cursor-crosshair" : "cursor-default"
-          }`}
+          } ${isFullscreen ? "w-full h-full" : ""}`}
           onMouseMove={handleMouseMove}
           onMouseDown={(e) => {
             if (!controlEnabled || status !== "connected") return;
             e.preventDefault();
             containerRef.current?.focus();
-            sendReliable({ type: "mousedown", ...getNormalizedCoords(e), button: e.button });
+            sendReliable({
+              type: "mousedown",
+              ...getNormalizedCoords(e.clientX, e.clientY, e.currentTarget),
+              button: e.button,
+            });
           }}
           onMouseUp={(e) => {
             if (!controlEnabled || status !== "connected") return;
             e.preventDefault();
-            sendReliable({ type: "mouseup", ...getNormalizedCoords(e), button: e.button });
+            sendReliable({
+              type: "mouseup",
+              ...getNormalizedCoords(e.clientX, e.clientY, e.currentTarget),
+              button: e.button,
+            });
+          }}
+          onTouchStart={(e) => {
+            if (!controlEnabled || status !== "connected" || e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            const coords = getNormalizedCoords(touch.clientX, touch.clientY, e.currentTarget);
+            lastTouchCoordsRef.current = coords;
+            touchStartRef.current = {
+              x: touch.clientX,
+              y: touch.clientY,
+              nx: coords.x,
+              ny: coords.y,
+              time: Date.now(),
+              moved: false,
+            };
+            sendCursor({ type: "mousemove", ...coords });
+            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = setTimeout(() => {
+              if (touchStartRef.current && !touchStartRef.current.moved) {
+                touchStartRef.current.moved = true;
+                sendReliable({ type: "mousedown", ...coords, button: 2 });
+                sendReliable({ type: "mouseup", ...coords, button: 2 });
+                toast("Right-click sent", "info");
+              }
+            }, 520);
+          }}
+          onTouchMove={(e) => {
+            if (!controlEnabled || status !== "connected" || e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            const coords = getNormalizedCoords(touch.clientX, touch.clientY, e.currentTarget);
+            lastTouchCoordsRef.current = coords;
+            if (touchStartRef.current) {
+              const dist = Math.hypot(touch.clientX - touchStartRef.current.x, touch.clientY - touchStartRef.current.y);
+              if (dist > 8) {
+                touchStartRef.current.moved = true;
+                if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+              }
+            }
+            sendCursor({ type: "mousemove", ...coords });
+          }}
+          onTouchEnd={() => {
+            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+            if (!controlEnabled || status !== "connected") return;
+            const st = touchStartRef.current;
+            if (st && !st.moved && Date.now() - st.time < 450) {
+              sendReliable({ type: "mousedown", x: st.nx, y: st.ny, button: 0 });
+              sendReliable({ type: "mouseup", x: st.nx, y: st.ny, button: 0 });
+            }
+            touchStartRef.current = null;
           }}
           onContextMenu={(e) => e.preventDefault()}
           onWheel={(e) => {
@@ -339,35 +432,95 @@ export default function RemoteDesktopModal({
             autoPlay
             playsInline
             muted={audioMuted}
-            className="max-h-[calc(100vh-120px)] max-w-full rounded-xl shadow-2xl select-none pointer-events-none"
+            className={`${
+              isFullscreen ? "w-full h-full max-h-screen" : "max-h-[calc(100vh-155px)] max-w-full"
+            } rounded-xl shadow-2xl select-none pointer-events-none object-contain`}
           />
         </div>
       </div>
 
-      {/* Bottom Clipboard Sync Bar */}
-      <div className="px-4 py-2.5 border-t border-white/12 bg-zinc-900/95 flex flex-wrap items-center justify-between gap-3 text-white">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <Clipboard size={14} className="text-emerald-400 shrink-0" />
-          <span className="text-[11px] text-zinc-400 truncate">
-            {lastSyncedClip
-              ? `Synced from remote: "${lastSyncedClip}"`
-              : "Anything copied on controlled device appears in chat & here automatically"}
-          </span>
+      {/* Mobile / Touch Quick Keys + Clipboard Sync Bar */}
+      <div className="px-3 py-2 border-t border-white/12 bg-zinc-900/95 flex flex-col gap-2 text-white">
+        {controlEnabled && status === "connected" && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => tapKey(0x0d, "Enter", "Enter")}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Enter
+            </button>
+            <button
+              type="button"
+              onClick={() => tapKey(0x08, "Backspace", "Backspace")}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Backspace
+            </button>
+            <button
+              type="button"
+              onClick={() => tapKey(0x1b, "Escape", "Escape")}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Esc
+            </button>
+            <button
+              type="button"
+              onClick={() => tapKey(0x09, "Tab", "Tab")}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Tab
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sendReliable({ type: "mousedown", ...lastTouchCoordsRef.current, button: 2 });
+                sendReliable({ type: "mouseup", ...lastTouchCoordsRef.current, button: 2 });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Right Click
+            </button>
+            <button
+              type="button"
+              onClick={() => sendReliable({ type: "wheel", deltaY: -120 })}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Scroll ▲
+            </button>
+            <button
+              type="button"
+              onClick={() => sendReliable({ type: "wheel", deltaY: 120 })}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0"
+            >
+              Scroll ▼
+            </button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Clipboard size={14} className="text-emerald-400 shrink-0" />
+            <span className="text-[11px] text-zinc-400 truncate">
+              {lastSyncedClip
+                ? `Synced: "${lastSyncedClip}"`
+                : "Tap screen to click, drag to move, long-press for right-click"}
+            </span>
+          </div>
+          <form onSubmit={sendClipboardToHost} className="flex items-center gap-1.5">
+            <input
+              value={clipDraft}
+              onChange={(e) => setClipDraft(e.target.value)}
+              placeholder="Send text / paste to PC..."
+              className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs outline-none w-44 sm:w-56"
+            />
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1"
+            >
+              <Send size={12} /> Paste
+            </button>
+          </form>
         </div>
-        <form onSubmit={sendClipboardToHost} className="flex items-center gap-1.5">
-          <input
-            value={clipDraft}
-            onChange={(e) => setClipDraft(e.target.value)}
-            placeholder="Send text to remote clipboard..."
-            className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs outline-none w-56"
-          />
-          <button
-            type="submit"
-            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1"
-          >
-            <Send size={12} /> Paste
-          </button>
-        </form>
       </div>
     </div>
   );
