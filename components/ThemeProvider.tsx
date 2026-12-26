@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useAppStore } from "@/lib/store";
+import AntigravityParticles from "@/components/ui/AntigravityParticles";
 
 export default function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { theme, accentColor, glassmorphism, glassBlur, glassOpacity, wallpaper, wallpaperBlur, wallpaperOpacity, wallpaperBrightness, writingFont, codeFont, fontSize, lineHeight, letterSpacing } = useAppStore();
   const [mounted, setMounted] = useState(false);
+  const [useStaticWallpaper, setUseStaticWallpaper] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -57,16 +59,24 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
 
   if (!mounted) return <>{children}</>;
 
+  const isDarkTheme = ["dark", "amoled", "nord", "dracula", "catppuccin", "cyberpunk"].includes(theme);
+
   return (
     <>
-      {/* Optional Wallpaper Layer */}
+      {/* Dynamic Antigravity Particles on fast connections, falling back to static wallpaper on slow/low-power devices */}
+      {!useStaticWallpaper && (
+        <AntigravityParticles
+          isDark={isDarkTheme}
+          onFallbackStatic={() => setUseStaticWallpaper(true)}
+        />
+      )}
       {wallpaper && (
         <div 
           className="fixed inset-0 z-0 pointer-events-none w-full h-full bg-cover bg-center bg-no-repeat transition-all duration-500"
           style={{ 
             backgroundImage: `url(${wallpaper})`,
             filter: `blur(${wallpaperBlur}px) brightness(${wallpaperBrightness}%)`,
-            opacity: wallpaperOpacity / 100
+            opacity: useStaticWallpaper ? wallpaperOpacity / 100 : (wallpaperOpacity / 100) * 0.45
           }}
         />
       )}

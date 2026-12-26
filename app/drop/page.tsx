@@ -46,7 +46,8 @@ import {
 export default function DropHubPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const [mode, setMode] = useState<"receive" | "send" | "devices" | "rooms" | "history">("receive");
+  const [mode, setMode] = useState<"receive" | "send">("receive");
+  const [activeDrawer, setActiveDrawer] = useState<"devices" | "rooms" | "history" | null>(null);
   const [sendKind, setSendKind] = useState<"file" | "text" | "media">("file");
   const [textPayload, setTextPayload] = useState("");
   const [liveMediaKind, setLiveMediaKind] = useState<"screen" | "camera" | null>(null);
@@ -96,10 +97,10 @@ export default function DropHubPage() {
       const roomParam = params.get("room");
       if (pairParam) {
         setInitialPairCode(pairParam);
-        setMode("devices");
+        setActiveDrawer("devices");
       } else if (roomParam) {
         setInitialRoomCode(roomParam);
-        setMode("rooms");
+        setActiveDrawer("rooms");
       }
     }
 
@@ -179,12 +180,33 @@ export default function DropHubPage() {
     }
   };
 
+  useEffect(() => {
+    if (liveMediaKind && livePreviewRef.current && liveStreamRef.current) {
+      livePreviewRef.current.srcObject = liveStreamRef.current;
+      livePreviewRef.current.play().catch(() => {});
+    }
+  }, [liveMediaKind, dropSession]);
+
   const startLiveMediaDrop = async (kind: "screen" | "camera") => {
     try {
-      const stream =
-        kind === "screen"
-          ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
-          : await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      let stream: MediaStream;
+      if (kind === "screen") {
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        } catch {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        }
+      } else {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          } catch {
+            stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+          }
+        }
+      }
 
       await stopDrop();
       liveStreamRef.current = stream;
@@ -259,13 +281,6 @@ export default function DropHubPage() {
         unsubRoom();
         unsubCand();
       };
-
-      setTimeout(() => {
-        if (livePreviewRef.current && liveStreamRef.current) {
-          livePreviewRef.current.srcObject = liveStreamRef.current;
-          livePreviewRef.current.play().catch(() => {});
-        }
-      }, 60);
 
       toast(`${label} code "${dropId}" ready!`, "info");
     } catch {
@@ -626,82 +641,33 @@ export default function DropHubPage() {
               </h1>
             </div>
 
-            {/* Send / Receive / Devices / Rooms / History Switcher */}
-            <div className="w-full grid grid-cols-5 rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15 gap-0.5">
+            {/* Send / Receive Switcher */}
+            <div className="w-full flex rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15">
               <button
                 type="button"
                 onClick={() => setMode("send")}
-                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                   mode === "send"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
                 }`}
               >
-                <UploadCloud size={13} /> Send
+                <UploadCloud size={14} /> Send
               </button>
               <button
                 type="button"
                 onClick={() => setMode("receive")}
-                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                   mode === "receive"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
                 }`}
               >
-                <Radio size={13} /> Receive
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("devices")}
-                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
-                  mode === "devices"
-                    ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                    : "text-slate-600 dark:text-gray-300 hover:text-foreground"
-                }`}
-              >
-                <Laptop size={13} /> Devices
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("rooms")}
-                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
-                  mode === "rooms"
-                    ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                    : "text-slate-600 dark:text-gray-300 hover:text-foreground"
-                }`}
-              >
-                <Users size={13} /> Rooms
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("history")}
-                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
-                  mode === "history"
-                    ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                    : "text-slate-600 dark:text-gray-300 hover:text-foreground"
-                }`}
-              >
-                <History size={13} /> History
+                <Radio size={14} /> Receive
               </button>
             </div>
 
-            {mode === "history" ? (
-              <DropHistoryPanel />
-            ) : mode === "devices" || mode === "rooms" ? (
-              <DropNetworkPanel
-                mode={mode}
-                localDevice={localDevice}
-                onDeviceNameChange={(name) =>
-                  setLocalDevice((prev) => ({ ...prev, deviceName: name }))
-                }
-                onSendToDevice={(id, name, file) =>
-                  startSendDrop([{ file, relativePath: file.name }], { id, name })
-                }
-                initialPairCode={initialPairCode}
-                initialRoomCode={initialRoomCode}
-                onOpenScanner={() => setShowQrScanner(true)}
-              />
-            ) : mode === "receive" ? (
+            {mode === "receive" ? (
               <form onSubmit={handleJoin} className="w-full flex flex-col gap-3.5">
                 <div className="w-full relative">
                   <input
@@ -931,6 +897,79 @@ export default function DropHubPage() {
         )}
       </div>
 
+      {/* Bottom-Right Stacked Options: Devices, Rooms, History */}
+      {!dropSession && (
+        <div className="fixed bottom-5 right-4 z-30 flex flex-col items-end gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveDrawer(activeDrawer === "devices" ? null : "devices")}
+            className="px-3.5 py-2 rounded-2xl glass-frosted border border-slate-300/80 dark:border-white/20 text-xs font-bold flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-all"
+          >
+            <Laptop size={14} /> <span>Devices</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveDrawer(activeDrawer === "rooms" ? null : "rooms")}
+            className="px-3.5 py-2 rounded-2xl glass-frosted border border-slate-300/80 dark:border-white/20 text-xs font-bold flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-all"
+          >
+            <Users size={14} /> <span>Rooms</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveDrawer(activeDrawer === "history" ? null : "history")}
+            className="px-3.5 py-2 rounded-2xl glass-frosted border border-slate-300/80 dark:border-white/20 text-xs font-bold flex items-center gap-2 shadow-lg hover:scale-[1.02] transition-all"
+          >
+            <History size={14} /> <span>History</span>
+          </button>
+        </div>
+      )}
+
+      {/* Drawer Modal for Devices / Rooms / History */}
+      {activeDrawer && (
+        <div
+          onClick={() => setActiveDrawer(null)}
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md glass-frosted border border-slate-300/80 dark:border-white/20 rounded-3xl p-5 shadow-2xl flex flex-col gap-4"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black uppercase tracking-widest flex items-center gap-2">
+                {activeDrawer === "devices" && <><Laptop size={14} /> Paired Devices</>}
+                {activeDrawer === "rooms" && <><Users size={14} /> Drop Rooms</>}
+                {activeDrawer === "history" && <><History size={14} /> Transfer History</>}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveDrawer(null)}
+                className="p-1.5 rounded-full glass-clear border border-white/15"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            {activeDrawer === "history" ? (
+              <DropHistoryPanel />
+            ) : (
+              <DropNetworkPanel
+                mode={activeDrawer}
+                localDevice={localDevice}
+                onDeviceNameChange={(name) =>
+                  setLocalDevice((prev) => ({ ...prev, deviceName: name }))
+                }
+                onSendToDevice={(id, name, file) => {
+                  setActiveDrawer(null);
+                  startSendDrop([{ file, relativePath: file.name }], { id, name });
+                }}
+                initialPairCode={initialPairCode}
+                initialRoomCode={initialRoomCode}
+                onOpenScanner={() => setShowQrScanner(true)}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       <QrScannerModal
         isOpen={showQrScanner}
         onClose={() => setShowQrScanner(false)}
@@ -939,13 +978,13 @@ export default function DropHubPage() {
           const pairMatch = decoded.match(/[?&]pair=([A-Za-z0-9]+)/);
           if (pairMatch) {
             setInitialPairCode(pairMatch[1].toUpperCase());
-            setMode("devices");
+            setActiveDrawer("devices");
             return;
           }
           const roomMatch = decoded.match(/[?&]room=([A-Za-z0-9]+)/);
           if (roomMatch) {
             setInitialRoomCode(roomMatch[1].toUpperCase());
-            setMode("rooms");
+            setActiveDrawer("rooms");
             return;
           }
           const match = decoded.match(/\/(?:drop|beam)\/([A-Za-z0-9]+)/);

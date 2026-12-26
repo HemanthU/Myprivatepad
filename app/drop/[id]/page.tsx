@@ -67,8 +67,16 @@ export default function P2PDropReceiverPage() {
   const [receivedText, setReceivedText] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [hasLiveMedia, setHasLiveMedia] = useState(false);
+  const [liveMuted, setLiveMuted] = useState(true);
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    if (hasLiveMedia && liveVideoRef.current && remoteStreamRef.current) {
+      liveVideoRef.current.srcObject = remoteStreamRef.current;
+      liveVideoRef.current.play().catch(() => {});
+    }
+  }, [hasLiveMedia]);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const pendingDropDataRef = useRef<{ dropDocId: string; data: any } | null>(null);
@@ -96,17 +104,23 @@ export default function P2PDropReceiverPage() {
       }, 2000);
 
       pc.ontrack = (event) => {
-        const stream = event.streams[0] || remoteStreamRef.current || new MediaStream();
-        if (!event.streams[0]) stream.addTrack(event.track);
+        const stream = remoteStreamRef.current || new MediaStream();
+        if (event.streams[0]) {
+          event.streams[0].getTracks().forEach((t) => {
+            if (!stream.getTracks().some((existing) => existing.id === t.id)) {
+              stream.addTrack(t);
+            }
+          });
+        } else {
+          stream.addTrack(event.track);
+        }
         remoteStreamRef.current = stream;
         setHasLiveMedia(true);
         setStatus("receiving");
-        setTimeout(() => {
-          if (liveVideoRef.current && remoteStreamRef.current) {
-            liveVideoRef.current.srcObject = remoteStreamRef.current;
-            liveVideoRef.current.play().catch(() => {});
-          }
-        }, 50);
+        if (liveVideoRef.current) {
+          liveVideoRef.current.srcObject = stream;
+          liveVideoRef.current.play().catch(() => {});
+        }
       };
 
       pc.ondatachannel = (event) => {
@@ -461,11 +475,27 @@ export default function P2PDropReceiverPage() {
                   autoPlay
                   playsInline
                   controls
+                  muted={liveMuted}
                   className="w-full max-h-[52vh] object-contain"
                 />
                 <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold uppercase tracking-wider animate-pulse">
                   Live Stream
                 </span>
+                {liveMuted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveMuted(false);
+                      if (liveVideoRef.current) {
+                        liveVideoRef.current.muted = false;
+                        liveVideoRef.current.play().catch(() => {});
+                      }
+                    }}
+                    className="absolute top-2.5 right-2.5 px-3 py-1 rounded-full bg-white text-black text-[10px] font-bold shadow-md"
+                  >
+                    Tap to Unmute
+                  </button>
+                )}
               </div>
             )}
 
@@ -518,17 +548,19 @@ export default function P2PDropReceiverPage() {
               qrSize={200}
               scanInstruction="DIRECT WEBRTC P2P STREAM"
               progress={{
-                percent: progress,
+                percent: hasLiveMedia ? 100 : progress,
                 label:
-                  status === "connecting"
-                    ? "Establishing encrypted peer-to-peer tunnel..."
-                    : status === "paused"
-                      ? `Paused by sender at ${progress}%`
-                      : status === "receiving"
-                        ? `${progress}% streamed${speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}${eta ? ` • ${eta}` : ""}`
-                        : integrity === "verified"
-                          ? "100% Complete • SHA-256 Verified!"
-                          : "100% Complete — Download started!",
+                  hasLiveMedia
+                    ? "Streaming live WebRTC media..."
+                    : status === "connecting"
+                      ? "Establishing encrypted peer-to-peer tunnel..."
+                      : status === "paused"
+                        ? `Paused by sender at ${progress}%`
+                        : status === "receiving"
+                          ? `${progress}% streamed${speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}${eta ? ` • ${eta}` : ""}`
+                          : integrity === "verified"
+                            ? "100% Complete • SHA-256 Verified!"
+                            : "100% Complete — Download started!",
               }}
             />
           </>
