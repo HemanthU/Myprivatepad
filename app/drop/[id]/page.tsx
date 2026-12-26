@@ -15,6 +15,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import PadXLogo from "@/components/ui/PadXLogo";
 import DropPreviewModal from "@/components/ui/DropPreviewModal";
+import { addDropHistory } from "@/lib/dropHistory";
 import {
   formatSize,
   formatEta,
@@ -35,6 +36,9 @@ import {
   Eye,
   ShieldCheck,
   Pause,
+  Copy,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 
 export default function P2PDropReceiverPage() {
@@ -60,6 +64,8 @@ export default function P2PDropReceiverPage() {
   const [integrity, setIntegrity] = useState<"none" | "verified" | "mismatch">("none");
   const [netDiag, setNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  const [receivedText, setReceivedText] = useState<string | null>(null);
+  const [copiedText, setCopiedText] = useState(false);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const pendingDropDataRef = useRef<{ dropDocId: string; data: any } | null>(null);
@@ -125,13 +131,27 @@ export default function P2PDropReceiverPage() {
               setDownloadUrl(url);
               setStatus("completed");
 
+              let verified = false;
               if (parsed?.sha256) {
                 const localHash = await computeSha256Hex(blob);
                 if (localHash) {
-                  setIntegrity(localHash === parsed.sha256 ? "verified" : "mismatch");
+                  verified = localHash === parsed.sha256;
+                  setIntegrity(verified ? "verified" : "mismatch");
                 }
               }
-              triggerBrowserDownload(url, data.fileName);
+              addDropHistory({
+                direction: "received",
+                fileName: data.fileName,
+                fileSize: data.fileSize || totalBytes,
+                fileType: data.fileType || "application/octet-stream",
+                code: id.toUpperCase(),
+                verified,
+              });
+              if (data.fileType === "text/padx-drop") {
+                setReceivedText(await blob.text());
+              } else {
+                triggerBrowserDownload(url, data.fileName);
+              }
               return;
             }
           } else if (msgEvent.data instanceof ArrayBuffer) {
@@ -416,6 +436,37 @@ export default function P2PDropReceiverPage() {
                 </span>
               )}
             </div>
+
+            {receivedText !== null && (
+              <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/20 rounded-2xl p-4 space-y-3 shadow-lg">
+                <pre className="w-full max-h-56 overflow-auto text-xs font-mono whitespace-pre-wrap break-words p-3 rounded-xl glass-clear border border-white/10">
+                  {receivedText}
+                </pre>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(receivedText);
+                      setCopiedText(true);
+                      setTimeout(() => setCopiedText(false), 2000);
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    {copiedText ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedText ? "Copied" : "Copy Text"}
+                  </button>
+                  {/^https?:\/\/\S+$/i.test(receivedText.trim()) && (
+                    <a
+                      href={receivedText.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 rounded-xl glass-clear border border-slate-300 dark:border-white/20 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ExternalLink size={13} /> Open
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
 
             <ThermalReceipt
               title="*** PADX DROP ***"

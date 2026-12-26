@@ -14,6 +14,7 @@ import {
 } from "@/lib/fileUtils";
 import QrScannerModal from "./QrScannerModal";
 import DropPreviewModal from "./DropPreviewModal";
+import { addDropHistory } from "@/lib/dropHistory";
 import {
   Radio,
   Download,
@@ -29,6 +30,8 @@ import {
   QrCode,
   Eye,
   Pause,
+  Copy,
+  Check,
 } from "lucide-react";
 
 interface P2PReceiveModalProps {
@@ -53,6 +56,8 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
   const [integrity, setIntegrity] = useState<"none" | "verified" | "mismatch">("none");
   const [netDiag, setNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  const [receivedText, setReceivedText] = useState<string | null>(null);
+  const [copiedText, setCopiedText] = useState(false);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const receivedBlobRef = useRef<Blob | null>(null);
@@ -82,6 +87,8 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
     setIntegrity("none");
     setNetDiag(null);
     setShowPreview(false);
+    setReceivedText(null);
+    setCopiedText(false);
     setStatus("idle");
     setActiveCode(null);
   };
@@ -156,13 +163,27 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
               setDownloadUrl(url);
               setStatus("completed");
 
+              let verified = false;
               if (parsed?.sha256) {
                 const localHash = await computeSha256Hex(blob);
                 if (localHash) {
-                  setIntegrity(localHash === parsed.sha256 ? "verified" : "mismatch");
+                  verified = localHash === parsed.sha256;
+                  setIntegrity(verified ? "verified" : "mismatch");
                 }
               }
-              triggerBrowserDownload(url, data.fileName);
+              addDropHistory({
+                direction: "received",
+                fileName: data.fileName,
+                fileSize: data.fileSize || totalBytes,
+                fileType: data.fileType || "application/octet-stream",
+                code: beamDocId.replace(/^beam_/, ""),
+                verified,
+              });
+              if (data.fileType === "text/padx-drop") {
+                setReceivedText(await blob.text());
+              } else {
+                triggerBrowserDownload(url, data.fileName);
+              }
               return;
             }
           } else if (msgEvent.data instanceof ArrayBuffer) {
@@ -465,6 +486,25 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
                 {status === "completed" && "100% Complete — Download started!"}
               </p>
             </div>
+            {receivedText !== null && (
+              <div className="w-full space-y-2 text-left">
+                <pre className="w-full max-h-40 overflow-auto text-xs font-mono whitespace-pre-wrap break-words p-3 rounded-xl glass-clear border border-slate-300/60 dark:border-white/15">
+                  {receivedText}
+                </pre>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(receivedText);
+                    setCopiedText(true);
+                    setTimeout(() => setCopiedText(false), 2000);
+                  }}
+                  className="w-full py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  {copiedText ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedText ? "Copied" : "Copy Text"}
+                </button>
+              </div>
+            )}
+
             <div className="w-full flex flex-wrap gap-2">
               {status === "completed" && downloadUrl && meta && (
                 <>

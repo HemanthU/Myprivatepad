@@ -9,7 +9,9 @@ import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import QrScannerModal from "@/components/ui/QrScannerModal";
 import PadXLogo from "@/components/ui/PadXLogo";
 import DropNetworkPanel from "@/components/ui/DropNetworkPanel";
+import DropHistoryPanel from "@/components/ui/DropHistoryPanel";
 import { getOrCreateLocalDevice } from "@/lib/dropDevices";
+import { addDropHistory } from "@/lib/dropHistory";
 import {
   formatSize,
   hashPasscode,
@@ -35,12 +37,16 @@ import {
   Play,
   Laptop,
   Users,
+  History,
+  FileText,
 } from "lucide-react";
 
 export default function DropHubPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const [mode, setMode] = useState<"receive" | "send" | "devices" | "rooms">("receive");
+  const [mode, setMode] = useState<"receive" | "send" | "devices" | "rooms" | "history">("receive");
+  const [sendKind, setSendKind] = useState<"file" | "text">("file");
+  const [textPayload, setTextPayload] = useState("");
   const [code, setCode] = useState("");
   const [dropPin, setDropPin] = useState("");
   const [showQrScanner, setShowQrScanner] = useState(false);
@@ -255,6 +261,14 @@ export default function DropHubPage() {
           const sha256 = await sha256Promise;
           channel.send(JSON.stringify({ __EOF__: true, sha256 }));
           setDropSession((prev) => (prev ? { ...prev, status: "completed", progress: 100 } : null));
+          addDropHistory({
+            direction: "sent",
+            fileName: fileToSend.name,
+            fileSize: fileToSend.size,
+            fileType: fileToSend.type || "application/octet-stream",
+            code: dropId,
+            verified: Boolean(sha256),
+          });
           toast(`P2P Drop "${fileToSend.name}" complete!`, "success");
         }
       };
@@ -499,12 +513,12 @@ export default function DropHubPage() {
               </h1>
             </div>
 
-            {/* Send / Receive / Devices / Rooms Switcher */}
-            <div className="w-full grid grid-cols-4 rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15 gap-1">
+            {/* Send / Receive / Devices / Rooms / History Switcher */}
+            <div className="w-full grid grid-cols-5 rounded-2xl glass-clear p-1 border border-slate-300/70 dark:border-white/15 gap-0.5">
               <button
                 type="button"
                 onClick={() => setMode("send")}
-                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
                   mode === "send"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
@@ -515,7 +529,7 @@ export default function DropHubPage() {
               <button
                 type="button"
                 onClick={() => setMode("receive")}
-                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
                   mode === "receive"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
@@ -526,7 +540,7 @@ export default function DropHubPage() {
               <button
                 type="button"
                 onClick={() => setMode("devices")}
-                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
                   mode === "devices"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
@@ -537,7 +551,7 @@ export default function DropHubPage() {
               <button
                 type="button"
                 onClick={() => setMode("rooms")}
-                className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
                   mode === "rooms"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
                     : "text-slate-600 dark:text-gray-300 hover:text-foreground"
@@ -545,9 +559,22 @@ export default function DropHubPage() {
               >
                 <Users size={13} /> Rooms
               </button>
+              <button
+                type="button"
+                onClick={() => setMode("history")}
+                className={`py-2 px-1.5 rounded-xl text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                  mode === "history"
+                    ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
+                    : "text-slate-600 dark:text-gray-300 hover:text-foreground"
+                }`}
+              >
+                <History size={13} /> History
+              </button>
             </div>
 
-            {mode === "devices" || mode === "rooms" ? (
+            {mode === "history" ? (
+              <DropHistoryPanel />
+            ) : mode === "devices" || mode === "rooms" ? (
               <DropNetworkPanel
                 mode={mode}
                 localDevice={localDevice}
@@ -604,76 +631,143 @@ export default function DropHubPage() {
               </form>
             ) : (
               <div className="w-full flex flex-col gap-3.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    const list = e.target.files ? Array.from(e.target.files) : [];
-                    if (list.length > 0) {
-                      startSendDrop(list.map((file) => ({ file, relativePath: file.name })));
-                    }
-                    e.target.value = "";
-                  }}
-                />
-                <input
-                  ref={folderInputRef}
-                  type="file"
-                  multiple
-                  {...({ webkitdirectory: "", directory: "" } as any)}
-                  className="hidden"
-                  onChange={(e) => {
-                    const list = e.target.files ? Array.from(e.target.files) : [];
-                    if (list.length > 0) {
-                      startSendDrop(
-                        list.map((file) => ({
-                          file,
-                          relativePath: (file as any).webkitRelativePath || file.name,
-                        }))
-                      );
-                    }
-                    e.target.value = "";
-                  }}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={async (e) => {
-                    e.preventDefault();
-                    const entries = await collectDroppedEntries(e.dataTransfer);
-                    if (entries.length > 0) startSendDrop(entries);
-                  }}
-                  className="w-full py-9 px-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/25 glass-clear hover:glass-frosted transition-all flex flex-col items-center gap-2.5 cursor-pointer"
-                >
-                  <UploadCloud size={28} className="text-slate-700 dark:text-gray-200" />
-                  <span className="text-xs font-black uppercase tracking-widest">DROP FILES</span>
-                </button>
-
-                <div className="w-full flex items-center gap-2">
+                {/* File / Text Mode Pill */}
+                <div className="flex items-center justify-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => folderInputRef.current?.click()}
-                    className="px-3.5 py-2.5 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 shrink-0"
-                    title="Send entire folder preserving subfolder structure"
+                    onClick={() => setSendKind("file")}
+                    className={`px-3 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all ${
+                      sendKind === "file"
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-black"
+                        : "glass-clear text-slate-500 dark:text-gray-400"
+                    }`}
                   >
-                    <FolderUp size={14} /> Folder
+                    <UploadCloud size={12} /> File / Folder
                   </button>
-                  <div className="relative flex-1">
-                    <Lock size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={8}
-                      value={dropPin}
-                      onChange={(e) => setDropPin(e.target.value)}
-                      placeholder="PIN (Optional)"
-                      className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSendKind("text")}
+                    className={`px-3 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all ${
+                      sendKind === "text"
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-black"
+                        : "glass-clear text-slate-500 dark:text-gray-400"
+                    }`}
+                  >
+                    <FileText size={12} /> Text / Link
+                  </button>
                 </div>
+
+                {sendKind === "text" ? (
+                  <div className="w-full flex flex-col gap-2.5">
+                    <textarea
+                      value={textPayload}
+                      onChange={(e) => setTextPayload(e.target.value)}
+                      placeholder="Paste text, link, or code snippet..."
+                      rows={4}
+                      className="w-full p-3.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 text-xs font-mono outline-none resize-none"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const clip = await navigator.clipboard.readText();
+                            if (clip) setTextPayload(clip);
+                          } catch {}
+                        }}
+                        className="px-3.5 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Clipboard size={13} /> Paste
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!textPayload.trim()}
+                        onClick={() => {
+                          const f = new File([textPayload], "padx-note.txt", {
+                            type: "text/padx-drop",
+                          });
+                          startSendDrop([{ file: f, relativePath: f.name }]);
+                        }}
+                        className="flex-1 py-2.5 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs uppercase tracking-wider disabled:opacity-40"
+                      >
+                        Send Text
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        const list = e.target.files ? Array.from(e.target.files) : [];
+                        if (list.length > 0) {
+                          startSendDrop(list.map((file) => ({ file, relativePath: file.name })));
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                    <input
+                      ref={folderInputRef}
+                      type="file"
+                      multiple
+                      {...({ webkitdirectory: "", directory: "" } as any)}
+                      className="hidden"
+                      onChange={(e) => {
+                        const list = e.target.files ? Array.from(e.target.files) : [];
+                        if (list.length > 0) {
+                          startSendDrop(
+                            list.map((file) => ({
+                              file,
+                              relativePath: (file as any).webkitRelativePath || file.name,
+                            }))
+                          );
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        const entries = await collectDroppedEntries(e.dataTransfer);
+                        if (entries.length > 0) startSendDrop(entries);
+                      }}
+                      className="w-full py-9 px-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/25 glass-clear hover:glass-frosted transition-all flex flex-col items-center gap-2.5 cursor-pointer"
+                    >
+                      <UploadCloud size={28} className="text-slate-700 dark:text-gray-200" />
+                      <span className="text-xs font-black uppercase tracking-widest">DROP FILES</span>
+                    </button>
+
+                    <div className="w-full flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => folderInputRef.current?.click()}
+                        className="px-3.5 py-2.5 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                        title="Send entire folder preserving subfolder structure"
+                      >
+                        <FolderUp size={14} /> Folder
+                      </button>
+                      <div className="relative flex-1">
+                        <Lock size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={8}
+                          value={dropPin}
+                          onChange={(e) => setDropPin(e.target.value)}
+                          placeholder="PIN (Optional)"
+                          className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
