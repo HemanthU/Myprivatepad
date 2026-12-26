@@ -17,6 +17,13 @@ import PadXLogo from "@/components/ui/PadXLogo";
 import DropPreviewModal from "@/components/ui/DropPreviewModal";
 import { addDropHistory } from "@/lib/dropHistory";
 import {
+  isDropMuted,
+  setDropMuted,
+  playDropChime,
+  notifyDropEvent,
+  acquireWakeLock,
+} from "@/lib/dropAlerts";
+import {
   formatSize,
   formatEta,
   hashPasscode,
@@ -39,6 +46,8 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Bell,
+  BellOff,
 } from "lucide-react";
 
 export default function P2PDropReceiverPage() {
@@ -68,8 +77,28 @@ export default function P2PDropReceiverPage() {
   const [copiedText, setCopiedText] = useState(false);
   const [hasLiveMedia, setHasLiveMedia] = useState(false);
   const [liveMuted, setLiveMuted] = useState(true);
+  const [alertMuted, setAlertMuted] = useState(false);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    setAlertMuted(isDropMuted());
+  }, []);
+
+  useEffect(() => {
+    if (status === "receiving") {
+      acquireWakeLock().then((wl) => {
+        wakeLockRef.current = wl;
+      });
+    } else if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+    return () => {
+      wakeLockRef.current?.release().catch(() => {});
+    };
+  }, [status]);
 
   useEffect(() => {
     if (hasLiveMedia && liveVideoRef.current && remoteStreamRef.current) {
@@ -178,6 +207,8 @@ export default function P2PDropReceiverPage() {
                 code: id.toUpperCase(),
                 verified,
               });
+              playDropChime("complete");
+              notifyDropEvent("PadX Drop Received", `"${data.fileName}" is ready!`);
               if (data.fileType === "text/padx-drop") {
                 setReceivedText(await blob.text());
               } else {
@@ -348,7 +379,21 @@ export default function P2PDropReceiverPage() {
           )}
           <PadXLogo size="sm" />
         </div>
-        <ThemeToggle />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !alertMuted;
+              setAlertMuted(next);
+              setDropMuted(next);
+            }}
+            className="p-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 transition-all"
+            title={alertMuted ? "Unmute Drop Alerts" : "Mute Drop Alerts"}
+          >
+            {alertMuted ? <BellOff size={16} className="text-slate-400" /> : <Bell size={16} />}
+          </button>
+          <ThemeToggle />
+        </div>
       </div>
 
       <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-3 my-auto">

@@ -13,6 +13,14 @@ import DropHistoryPanel from "@/components/ui/DropHistoryPanel";
 import { getOrCreateLocalDevice } from "@/lib/dropDevices";
 import { addDropHistory } from "@/lib/dropHistory";
 import {
+  isDropMuted,
+  setDropMuted,
+  playDropChime,
+  notifyDropEvent,
+  requestDropNotificationPermission,
+  acquireWakeLock,
+} from "@/lib/dropAlerts";
+import {
   formatSize,
   hashPasscode,
   DROP_ICE_SERVERS,
@@ -41,6 +49,8 @@ import {
   FileText,
   Monitor,
   Video,
+  Bell,
+  BellOff,
 } from "lucide-react";
 
 export default function DropHubPage() {
@@ -70,6 +80,8 @@ export default function DropHubPage() {
   } | null>(null);
   const [initialPairCode, setInitialPairCode] = useState<string | null>(null);
   const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const pausedRef = useRef(false);
@@ -88,6 +100,7 @@ export default function DropHubPage() {
 
   useEffect(() => {
     setCanReturn(typeof window !== "undefined" && window.history.length > 1);
+    setMuted(isDropMuted());
     const dev = getOrCreateLocalDevice();
     setLocalDevice(dev);
 
@@ -95,20 +108,38 @@ export default function DropHubPage() {
       const params = new URLSearchParams(window.location.search);
       const pairParam = params.get("pair");
       const roomParam = params.get("room");
+      const shareTextParam = params.get("shareText");
       if (pairParam) {
         setInitialPairCode(pairParam);
         setActiveDrawer("devices");
       } else if (roomParam) {
         setInitialRoomCode(roomParam);
         setActiveDrawer("rooms");
+      } else if (shareTextParam) {
+        setMode("send");
+        setSendKind("text");
+        setTextPayload(shareTextParam);
       }
     }
 
     return () => {
+      wakeLockRef.current?.release().catch(() => {});
       dropCleanupRef.current?.();
       dropPcRef.current?.close();
     };
   }, []);
+
+  // Screen Wake Lock during active Drop streaming
+  useEffect(() => {
+    if (dropSession?.status === "streaming") {
+      acquireWakeLock().then((wl) => {
+        wakeLockRef.current = wl;
+      });
+    } else if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  }, [dropSession?.status]);
 
   // Device online heartbeat & incoming drop listener
   useEffect(() => {
@@ -132,6 +163,11 @@ export default function DropHubPage() {
       const data = snap.data();
       if (data?.incomingDrop?.code) {
         setIncomingDrop(data.incomingDrop);
+        playDropChime("incoming");
+        notifyDropEvent(
+          `Incoming Drop from ${data.incomingDrop.fromName}`,
+          data.incomingDrop.fileName
+        );
       } else {
         setIncomingDrop(null);
       }
@@ -388,6 +424,8 @@ export default function DropHubPage() {
             code: dropId,
             verified: Boolean(sha256),
           });
+          playDropChime("complete");
+          notifyDropEvent("PadX Drop Complete", `"${fileToSend.name}" sent successfully!`);
           toast(`P2P Drop "${fileToSend.name}" complete!`, "success");
         }
       };
@@ -485,7 +523,25 @@ export default function DropHubPage() {
             <span>Return</span>
           </button>
         )}
-        <ThemeToggle />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !muted;
+              setMuted(next);
+              setDropMuted(next);
+              if (!next) {
+                requestDropNotificationPermission();
+                playDropChime("incoming");
+              }
+            }}
+            className="p-2 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15 transition-all"
+            title={muted ? "Unmute Drop Alerts" : "Mute Drop Alerts"}
+          >
+            {muted ? <BellOff size={16} className="text-slate-400" /> : <Bell size={16} />}
+          </button>
+          <ThemeToggle />
+        </div>
       </div>
 
       <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-4 relative z-10 my-auto">
