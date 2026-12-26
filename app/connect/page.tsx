@@ -1772,13 +1772,43 @@ export default function PadXConnectPage() {
                               : "Browser Mode (Run agent for full OS mouse/keyboard)"}
                           </span>
                           {!agentConnected && (
-                            <a
-                              href="/padx-remote-agent.py"
-                              download="padx-remote-agent.py"
-                              className="px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold underline"
-                            >
-                              Download Windows Agent
-                            </a>
+                            <>
+                              <a
+                                href="/PadX-Remote-Agent.bat"
+                                download="PadX-Remote-Agent.bat"
+                                className="px-2 py-0.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-bold"
+                              >
+                                1-Click Windows Setup (.bat)
+                              </a>
+                              <button
+                                onClick={() => {
+                                  if (!activeThread) return;
+                                  const t = activeThread;
+                                  try {
+                                    agentWsRef.current?.close();
+                                    const ws = new WebSocket("ws://127.0.0.1:8765");
+                                    agentWsRef.current = ws;
+                                    ws.onopen = () => {
+                                      setAgentConnected(true);
+                                      toast("Windows OS Agent Connected!", "success");
+                                    };
+                                    ws.onclose = () => setAgentConnected(false);
+                                    ws.onerror = () => setAgentConnected(false);
+                                    ws.onmessage = (ev) => {
+                                      try {
+                                        const msg = JSON.parse(String(ev.data)) as RemoteControlEvent;
+                                        if (msg.type === "clipboard_copied" && msg.text) {
+                                          postClipboardToChat(msg.text, t).catch(() => {});
+                                        }
+                                      } catch {}
+                                    };
+                                  } catch {}
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold"
+                              >
+                                Connect Agent
+                              </button>
+                            </>
                           )}
                         </div>
                       )}
