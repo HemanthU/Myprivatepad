@@ -28,7 +28,7 @@ export default function ForwardModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl glass-frosted border border-slate-300/70 dark:border-white/20 shadow-2xl p-5 space-y-4"
+        className="w-full max-w-sm rounded-3xl bg-white/92 dark:bg-zinc-900/92 backdrop-blur-2xl border border-slate-900/12 dark:border-white/15 shadow-2xl p-5 space-y-4"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

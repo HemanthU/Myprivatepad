@@ -41,7 +41,7 @@ import {
 } from "@/lib/dropDevices";
 import { DROP_ICE_SERVERS, formatSize, compressImageFile, uint8ToBase64 } from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
-import { formatDistanceToNow } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
 import {
   Send,
   Paperclip,
@@ -1092,11 +1092,11 @@ export default function PadXConnectPage() {
       return (
         <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
           <div
-            className="absolute inset-0 bg-cover"
+            className="absolute -inset-[10%] bg-cover bg-no-repeat transition-transform duration-75"
             style={{
               backgroundImage: `url(${effectiveCustomImg})`,
               backgroundPosition: `${effectivePosX}% ${effectivePosY}%`,
-              transform: `scale(${effectiveScale / 100})`,
+              transform: `translate(${(50 - effectivePosX) * 0.18}%, ${(50 - effectivePosY) * 0.18}%) scale(${effectiveScale / 100})`,
               filter: effectiveBlur ? `blur(${effectiveBlur}px)` : undefined,
             }}
           />
@@ -1210,25 +1210,25 @@ export default function PadXConnectPage() {
       {renderBackgroundLayer()}
 
       {/* Top Bar */}
-      <header className="w-full px-4 sm:px-5 py-2.5 border-b border-slate-300/60 dark:border-white/10 glass-frosted flex items-center justify-between shrink-0 z-20 relative">
+      <header className="w-full px-4 sm:px-5 py-2.5 border-b border-slate-900/10 dark:border-white/12 bg-white/82 dark:bg-zinc-950/80 backdrop-blur-2xl backdrop-saturate-150 flex items-center justify-between shrink-0 z-20 relative shadow-sm">
         <div className="flex items-center gap-2.5">
           <button
             onClick={toggleSidebar}
-            className="hidden md:inline-flex p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+            className="hidden md:inline-flex p-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/15 border border-slate-900/10 dark:border-white/12 transition"
             title={sidebarOpen ? "Collapse Sidebar" : "Expand Sidebar"}
           >
             {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           </button>
           <button
             onClick={() => router.push("/drop")}
-            className="p-1.5 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15"
+            className="p-1.5 rounded-full bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/15 border border-slate-900/10 dark:border-white/12 transition"
             title="Back to PadX Drop"
           >
             <ChevronLeft size={16} />
           </button>
           <div className="flex items-baseline gap-2">
             <PadXLogo size="sm" />
-            <span className="text-[11px] font-black uppercase tracking-[0.25em] text-slate-500 dark:text-gray-400">
+            <span className="text-[11px] font-black uppercase tracking-[0.25em] text-slate-500 dark:text-zinc-400">
               CONNECT
             </span>
           </div>
@@ -1236,13 +1236,13 @@ export default function PadXConnectPage() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setThemeModalMode("global")}
-            className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 flex items-center gap-1.5 text-xs font-bold"
+            className="p-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/15 border border-slate-900/10 dark:border-white/12 flex items-center gap-1.5 text-xs font-bold transition"
             title="Customize Background & Wallpaper"
           >
             <Palette size={15} />
             <span className="hidden sm:inline">Wallpaper</span>
           </button>
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-clear border border-slate-300/60 dark:border-white/15 text-xs font-bold">
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/5 dark:bg-white/8 border border-slate-900/10 dark:border-white/12 text-xs font-bold">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             {localDevice.deviceName}
           </span>
@@ -1254,13 +1254,13 @@ export default function PadXConnectPage() {
       <div className="flex-1 flex overflow-hidden relative z-10">
         {/* Collapsible Sidebar */}
         <aside
-          className={`border-r border-slate-300/60 dark:border-white/10 glass-frosted flex flex-col shrink-0 transition-all duration-300 ${
+          className={`border-r border-slate-900/10 dark:border-white/12 bg-white/82 dark:bg-zinc-950/78 backdrop-blur-2xl backdrop-saturate-150 flex flex-col shrink-0 transition-all duration-300 shadow-lg ${
             activeThread ? "hidden md:flex" : "flex w-full"
           } ${sidebarOpen ? "md:w-80" : "md:w-0 md:overflow-hidden md:border-r-0"}`}
         >
           {/* Sidebar Search + Add Buttons */}
-          <div className="p-3 border-b border-slate-300/50 dark:border-white/10 space-y-2.5">
-            <div className="flex items-center gap-2 px-3 py-2 rounded-2xl glass-clear border border-slate-300/60 dark:border-white/15">
+          <div className="p-3 border-b border-slate-900/10 dark:border-white/10 space-y-2.5">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-900/5 dark:bg-white/8 border border-slate-900/10 dark:border-white/12">
               <Search size={13} className="text-slate-400 shrink-0" />
               <input
                 value={sidebarSearch}
@@ -1277,13 +1277,13 @@ export default function PadXConnectPage() {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowAddBar(showAddBar === "pair" ? null : "pair")}
-                className="flex-1 py-2 px-3 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center justify-center gap-1.5"
+                className="flex-1 py-2 px-3 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 text-xs font-bold flex items-center justify-center gap-1.5 transition"
               >
                 <Plus size={13} /> Pair Device
               </button>
               <button
                 onClick={() => setShowAddBar(showAddBar === "room" ? null : "room")}
-                className="flex-1 py-2 px-3 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center justify-center gap-1.5"
+                className="flex-1 py-2 px-3 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 text-xs font-bold flex items-center justify-center gap-1.5 transition"
               >
                 <Users size={13} /> Join Room
               </button>
@@ -1291,39 +1291,39 @@ export default function PadXConnectPage() {
           </div>
 
           {showAddBar === "pair" && (
-            <form onSubmit={handleQuickPair} className="p-3 border-b border-white/10 flex gap-2">
+            <form onSubmit={handleQuickPair} className="p-3 border-b border-slate-900/10 dark:border-white/10 flex gap-2">
               <input
                 value={pairInput}
                 onChange={(e) => setPairInput(e.target.value.toUpperCase())}
                 placeholder="Pair Code"
-                className="flex-1 px-3 py-1.5 rounded-xl glass-clear border border-slate-300 dark:border-white/20 text-xs font-mono uppercase outline-none"
+                className="flex-1 px-3 py-1.5 rounded-xl bg-slate-900/5 dark:bg-white/8 border border-slate-900/15 dark:border-white/15 text-xs font-mono uppercase outline-none"
               />
-              <button type="submit" className="px-3 py-1.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold">
+              <button type="submit" className="px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-bold">
                 Link
               </button>
             </form>
           )}
 
           {showAddBar === "room" && (
-            <form onSubmit={handleAddRoom} className="p-3 border-b border-white/10 flex gap-2">
+            <form onSubmit={handleAddRoom} className="p-3 border-b border-slate-900/10 dark:border-white/10 flex gap-2">
               <input
                 value={newRoomInput}
                 onChange={(e) => setNewRoomInput(e.target.value.toUpperCase())}
                 placeholder="Room (e.g. TEAM1)"
-                className="flex-1 px-3 py-1.5 rounded-xl glass-clear border border-slate-300 dark:border-white/20 text-xs font-mono uppercase outline-none"
+                className="flex-1 px-3 py-1.5 rounded-xl bg-slate-900/5 dark:bg-white/8 border border-slate-900/15 dark:border-white/15 text-xs font-mono uppercase outline-none"
               />
-              <button type="submit" className="px-3 py-1.5 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black text-xs font-bold">
+              <button type="submit" className="px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-bold">
                 Join
               </button>
             </form>
           )}
 
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
-            <p className="px-2 pt-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-gray-400">
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+            <p className="px-2 pt-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-zinc-400">
               Paired Devices
             </p>
             {sortedDevices.length === 0 ? (
-              <p className="px-2 py-2 text-xs text-slate-500 dark:text-gray-400">No paired devices</p>
+              <p className="px-2 py-2 text-xs text-slate-500 dark:text-zinc-400">No paired devices</p>
             ) : (
               sortedDevices.map((d) => {
                 const key = `device:${d.deviceId}`;
@@ -1336,33 +1336,46 @@ export default function PadXConnectPage() {
                     onClick={() => setActiveThread({ kind: "device", id: d.deviceId, name: d.deviceName })}
                     className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition-all ${
                       isActive
-                        ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                        : "hover:glass-clear"
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-zinc-950 shadow-md"
+                        : "hover:bg-slate-900/6 dark:hover:bg-white/8"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Laptop size={15} className="shrink-0" />
-                      <span className="text-xs font-bold truncate">{d.deviceName}</span>
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 relative ${
+                          isActive
+                            ? "bg-white/15 dark:bg-zinc-900/15"
+                            : "bg-slate-900/8 dark:bg-white/10"
+                        }`}
+                      >
+                        <Laptop size={14} />
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-zinc-950 ${
+                            onlineMap[d.deviceId] ? "bg-emerald-500" : "bg-slate-400/60"
+                          }`}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{d.deviceName}</p>
+                        <p className={`text-[10px] truncate ${isActive ? "opacity-75" : "text-slate-500 dark:text-zinc-400"}`}>
+                          {onlineMap[d.deviceId] ? "Online" : "Offline"}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isPinned && <Pin size={11} className="opacity-65" />}
                       {isMuted && <BellOff size={11} className="opacity-65" />}
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          onlineMap[d.deviceId] ? "bg-emerald-500" : "bg-slate-400/50"
-                        }`}
-                      />
                     </div>
                   </button>
                 );
               })
             )}
 
-            <p className="px-2 pt-3 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-gray-400">
+            <p className="px-2 pt-3 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-zinc-400">
               Rooms
             </p>
             {sortedRooms.length === 0 ? (
-              <p className="px-2 py-2 text-xs text-slate-500 dark:text-gray-400">No rooms joined</p>
+              <p className="px-2 py-2 text-xs text-slate-500 dark:text-zinc-400">No rooms joined</p>
             ) : (
               sortedRooms.map((r) => {
                 const key = `room:${r}`;
@@ -1375,13 +1388,26 @@ export default function PadXConnectPage() {
                     onClick={() => setActiveThread({ kind: "room", id: r, name: `Room ${r}` })}
                     className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl text-left transition-all ${
                       isActive
-                        ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                        : "hover:glass-clear"
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-zinc-950 shadow-md"
+                        : "hover:bg-slate-900/6 dark:hover:bg-white/8"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Users size={15} className="shrink-0" />
-                      <span className="text-xs font-mono font-bold truncate">#{r}</span>
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                          isActive
+                            ? "bg-white/15 dark:bg-zinc-900/15"
+                            : "bg-emerald-500/15 text-emerald-500"
+                        }`}
+                      >
+                        <Users size={14} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-mono font-bold truncate">#{r}</p>
+                        <p className={`text-[10px] truncate ${isActive ? "opacity-75" : "text-slate-500 dark:text-zinc-400"}`}>
+                          Group Room
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isPinned && <Pin size={11} className="opacity-65" />}
@@ -1419,47 +1445,61 @@ export default function PadXConnectPage() {
           )}
 
           {!activeThread ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3 text-slate-500 dark:text-gray-400">
-              <div className="w-16 h-16 rounded-3xl glass-frosted border border-slate-300/70 dark:border-white/15 flex items-center justify-center shadow-lg">
-                <MessageSquare size={28} />
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+              <div className="max-w-sm rounded-3xl p-8 bg-white/84 dark:bg-zinc-950/80 backdrop-blur-2xl backdrop-saturate-150 border border-slate-900/10 dark:border-white/12 shadow-2xl flex flex-col items-center gap-3">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 flex items-center justify-center">
+                  <MessageSquare size={26} />
+                </div>
+                <p className="text-sm font-extrabold text-foreground">Select a Device or Room</p>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                  Encrypted WhatsApp-style chat with P2P files, blurred image previews, voice notes, polls, reactions, and custom wallpapers.
+                </p>
               </div>
-              <p className="text-sm font-bold text-foreground">Select a Device or Room</p>
-              <p className="text-xs max-w-xs">
-                WhatsApp-style encrypted chat with P2P files, blurred image previews, voice notes, polls, reactions, and custom chat themes.
-              </p>
             </div>
           ) : (
             <>
               {/* Thread Header */}
-              <div className="px-4 py-2.5 border-b border-slate-300/60 dark:border-white/10 glass-frosted flex items-center justify-between gap-2 shrink-0">
+              <div className="px-4 py-2.5 border-b border-slate-900/10 dark:border-white/12 bg-white/82 dark:bg-zinc-950/80 backdrop-blur-2xl backdrop-saturate-150 flex items-center justify-between gap-2 shrink-0 shadow-sm">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     onClick={() => setActiveThread(null)}
-                    className="md:hidden p-1.5 rounded-full glass-clear border border-white/15"
+                    className="md:hidden p-1.5 rounded-full bg-slate-900/5 dark:bg-white/10 border border-slate-900/10 dark:border-white/15"
                   >
                     <ChevronLeft size={16} />
                   </button>
                   <button
                     onClick={() => setInfoDrawerOpen((v) => !v)}
-                    className="text-left min-w-0 group"
+                    className="flex items-center gap-2.5 text-left min-w-0 group"
                   >
-                    <h2 className="text-sm font-extrabold truncate group-hover:underline flex items-center gap-1.5">
-                      {activeThread.name}
-                      {threadMeta.disappearingSeconds ? (
-                        <Clock size={12} className="text-emerald-500 shrink-0" />
-                      ) : null}
-                    </h2>
-                    <p className="text-[10px] font-mono text-slate-500 dark:text-gray-400 truncate">
-                      {typingNames.length > 0 ? (
-                        <span className="text-emerald-500 font-bold animate-pulse">
-                          {typingNames.join(", ")} typing...
-                        </span>
-                      ) : activeThread.kind === "device" ? (
-                        onlineMap[activeThread.id] ? "Online • Click for info" : "Offline • Click for info"
-                      ) : (
-                        `Shared Room #${activeThread.id} • Click for info`
+                    <div className="w-9 h-9 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-500 flex items-center justify-center shrink-0 relative">
+                      {activeThread.kind === "device" ? <Laptop size={16} /> : <Users size={16} />}
+                      {activeThread.kind === "device" && (
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-zinc-950 ${
+                            onlineMap[activeThread.id] ? "bg-emerald-500" : "bg-slate-400"
+                          }`}
+                        />
                       )}
-                    </p>
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-extrabold truncate group-hover:underline flex items-center gap-1.5">
+                        {activeThread.name}
+                        {threadMeta.disappearingSeconds ? (
+                          <Clock size={12} className="text-emerald-500 shrink-0" />
+                        ) : null}
+                      </h2>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                        {typingNames.length > 0 ? (
+                          <span className="text-emerald-500 font-bold animate-pulse">
+                            {typingNames.join(", ")} typing...
+                          </span>
+                        ) : activeThread.kind === "device" ? (
+                          onlineMap[activeThread.id] ? "Online" : "Offline"
+                        ) : (
+                          `Room #${activeThread.id}`
+                        )}
+                      </p>
+                    </div>
                   </button>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1468,10 +1508,10 @@ export default function PadXConnectPage() {
                       setChatSearchOpen((v) => !v);
                       setChatSearchQuery("");
                     }}
-                    className={`p-2 rounded-xl border ${
+                    className={`p-2 rounded-xl border transition ${
                       chatSearchOpen
                         ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-500"
-                        : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/15"
+                        : "bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border-slate-900/10 dark:border-white/12"
                     }`}
                     title="Search in Chat"
                   >
@@ -1479,31 +1519,31 @@ export default function PadXConnectPage() {
                   </button>
                   <button
                     onClick={() => setThemeModalMode("thread")}
-                    className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    className="p-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 transition"
                     title="Chat Theme & Wallpaper"
                   >
                     <Palette size={14} />
                   </button>
                   <button
                     onClick={() => startChatLiveMedia("screen")}
-                    className="hidden sm:inline-flex p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    className="hidden sm:inline-flex p-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 transition"
                     title="Share Screen in Chat"
                   >
                     <Monitor size={14} />
                   </button>
                   <button
                     onClick={() => startChatLiveMedia("camera")}
-                    className="hidden sm:inline-flex p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    className="hidden sm:inline-flex p-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border border-slate-900/10 dark:border-white/12 transition"
                     title="Start Video Call in Chat"
                   >
                     <Video size={14} />
                   </button>
                   <button
                     onClick={() => setInfoDrawerOpen((v) => !v)}
-                    className={`p-2 rounded-xl border ${
+                    className={`p-2 rounded-xl border transition ${
                       infoDrawerOpen
-                        ? "bg-slate-900 text-white dark:bg-white dark:text-black border-transparent"
-                        : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/15"
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-zinc-950 border-transparent"
+                        : "bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 border-slate-900/10 dark:border-white/12"
                     }`}
                     title="Chat Info"
                   >
@@ -1514,7 +1554,7 @@ export default function PadXConnectPage() {
 
               {/* Search in Chat Bar */}
               {chatSearchOpen && (
-                <div className="px-4 py-2 border-b border-slate-300/50 dark:border-white/10 glass-frosted flex items-center gap-2">
+                <div className="px-4 py-2 border-b border-slate-900/10 dark:border-white/10 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-xl flex items-center gap-2">
                   <Search size={13} className="text-slate-400" />
                   <input
                     value={chatSearchQuery}
@@ -1534,7 +1574,7 @@ export default function PadXConnectPage() {
 
               {/* Pinned Message Banner */}
               {threadMeta.pinnedMessage && (
-                <div className="px-4 py-2 border-b border-slate-300/50 dark:border-white/10 glass-frosted flex items-center justify-between gap-2 text-xs">
+                <div className="px-4 py-2 border-b border-slate-900/10 dark:border-white/10 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-xl flex items-center justify-between gap-2 text-xs">
                   <button
                     onClick={() => jumpToMessage(threadMeta.pinnedMessage!.id)}
                     className="flex items-center gap-2 min-w-0 text-left"
@@ -1545,7 +1585,7 @@ export default function PadXConnectPage() {
                   </button>
                   <button
                     onClick={() => handlePinMessage(null)}
-                    className="p-1 rounded-full hover:bg-white/10 shrink-0"
+                    className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
                     title="Unpin"
                   >
                     <X size={12} />
@@ -1585,6 +1625,10 @@ export default function PadXConnectPage() {
                   );
                   const isSeenByOther = (m.seenBy || []).some((id) => id !== localDevice.deviceId);
 
+                  const timeStr = format(new Date(m.createdAt), "HH:mm");
+                  const incomingBubbleClass =
+                    "bg-white/90 dark:bg-zinc-900/86 backdrop-blur-xl border-slate-900/10 dark:border-white/12 text-slate-900 dark:text-zinc-100 shadow-md";
+
                   return (
                     <div
                       id={`msg-${m.id}`}
@@ -1593,18 +1637,18 @@ export default function PadXConnectPage() {
                         isMine ? "items-end" : "items-start"
                       } ${highlightedMsgId === m.id ? "ring-2 ring-emerald-400/70 bg-emerald-500/10 p-1" : ""}`}
                     >
-                      <span className="text-[10px] font-mono text-slate-400 px-1 mb-0.5 flex items-center gap-1.5">
-                        <span>{isMine ? "You" : m.senderName}</span>
-                        <span>• {formatDistanceToNow(new Date(m.createdAt), { addSuffix: true })}</span>
-                        {m.forwarded && <span className="italic opacity-75">Forwarded</span>}
-                        {isStarred && <Star size={10} className="text-amber-400 fill-amber-400" />}
-                      </span>
+                      {(!isMine && activeThread.kind === "room") || m.forwarded ? (
+                        <span className="text-[10px] font-semibold text-slate-200 drop-shadow px-1.5 mb-0.5 flex items-center gap-1.5">
+                          {!isMine && activeThread.kind === "room" && <span>{m.senderName}</span>}
+                          {m.forwarded && <span className="italic opacity-80">Forwarded</span>}
+                        </span>
+                      ) : null}
 
                       <div className={`flex items-end gap-1.5 max-w-full ${isMine ? "flex-row-reverse" : "flex-row"}`}>
                         {/* Bubble */}
                         <div className="relative max-w-xs sm:max-w-md">
                           {m.deleted ? (
-                            <div className="rounded-2xl px-3.5 py-2 text-xs italic opacity-65 glass-frosted border border-white/15">
+                            <div className={`rounded-2xl px-3.5 py-2 text-xs italic opacity-75 border ${incomingBubbleClass}`}>
                               This message was deleted
                             </div>
                           ) : (
@@ -1613,15 +1657,15 @@ export default function PadXConnectPage() {
                               {m.replyTo && (
                                 <button
                                   onClick={() => jumpToMessage(m.replyTo!.id)}
-                                  className="w-full text-left px-3 py-1.5 rounded-xl bg-black/20 border-l-2 border-emerald-400 text-[11px] backdrop-blur-sm"
+                                  className="w-full text-left px-3 py-1.5 rounded-xl bg-black/25 border-l-2 border-emerald-400 text-[11px] backdrop-blur-md text-white"
                                 >
-                                  <p className="font-bold text-emerald-400 truncate">{m.replyTo.senderName}</p>
-                                  <p className="truncate opacity-80">{m.replyTo.text}</p>
+                                  <p className="font-bold text-emerald-300 truncate">{m.replyTo.senderName}</p>
+                                  <p className="truncate opacity-85">{m.replyTo.text}</p>
                                 </button>
                               )}
 
                               {m.type === "image" && m.mediaUrl ? (
-                                <div className="rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm relative">
+                                <div className={`rounded-2xl overflow-hidden border shadow-md relative ${incomingBubbleClass}`}>
                                   <img
                                     src={m.mediaUrl}
                                     alt={m.fileName || "Image"}
@@ -1637,13 +1681,13 @@ export default function PadXConnectPage() {
                                   </a>
                                 </div>
                               ) : m.type === "audio" && m.mediaUrl ? (
-                                <div className="rounded-2xl p-2.5 glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm">
+                                <div className={`rounded-2xl p-2.5 border shadow-md ${incomingBubbleClass}`}>
                                   <audio src={m.mediaUrl} controls className="h-8 w-56" />
                                 </div>
                               ) : m.type === "live" ? (
                                 <div
-                                  className={`rounded-2xl p-3.5 border shadow-sm space-y-2 ${
-                                    isMine ? accentTheme.myBubbleClass : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  className={`rounded-2xl p-3.5 border shadow-md space-y-2 ${
+                                    isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
                                   <p className="text-xs font-bold flex items-center gap-1.5">
@@ -1661,8 +1705,8 @@ export default function PadXConnectPage() {
                                 </div>
                               ) : m.type === "poll" && m.pollOptions ? (
                                 <div
-                                  className={`w-64 rounded-2xl p-3.5 border shadow-sm space-y-2.5 ${
-                                    isMine ? accentTheme.myBubbleClass : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  className={`w-64 rounded-2xl p-3.5 border shadow-md space-y-2.5 ${
+                                    isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
                                   <p className="text-xs font-extrabold flex items-center gap-1.5">
@@ -1679,11 +1723,11 @@ export default function PadXConnectPage() {
                                             key={idx}
                                             onClick={() => handleVotePoll(m, idx)}
                                             className={`w-full text-left p-2 rounded-xl border text-[11px] relative overflow-hidden transition ${
-                                              voted ? "border-white/60 bg-white/15 font-bold" : "border-white/15 bg-black/15"
+                                              voted ? "border-current/50 bg-white/15 font-bold" : "border-current/15 bg-black/10"
                                             }`}
                                           >
                                             <div
-                                              className="absolute inset-y-0 left-0 bg-white/15 transition-all"
+                                              className="absolute inset-y-0 left-0 bg-current/15 transition-all"
                                               style={{ width: `${pct}%` }}
                                             />
                                             <div className="relative flex justify-between gap-2">
@@ -1703,7 +1747,7 @@ export default function PadXConnectPage() {
                                   const progress = code ? downloadingDrops[code] : undefined;
                                   const previewSrc = crispUrl || m.thumbUrl;
                                   return (
-                                    <div className="relative w-64 rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm bg-black/30">
+                                    <div className={`relative w-64 rounded-2xl overflow-hidden border shadow-md bg-black/30 ${incomingBubbleClass}`}>
                                       {previewSrc ? (
                                         <img
                                           src={previewSrc}
@@ -1720,7 +1764,7 @@ export default function PadXConnectPage() {
                                         <button
                                           onClick={() => downloadDropImageInChat(m)}
                                           disabled={progress !== undefined}
-                                          className="absolute inset-0 m-auto w-fit h-fit px-4 py-2 rounded-full bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/25 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
+                                          className="absolute inset-0 m-auto w-fit h-fit px-4 py-2 rounded-full bg-black/70 hover:bg-black/85 backdrop-blur-md border border-white/25 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
                                         >
                                           {progress !== undefined ? (
                                             <>
@@ -1751,8 +1795,8 @@ export default function PadXConnectPage() {
                                 })()
                               ) : m.type === "drop" ? (
                                 <div
-                                  className={`rounded-2xl p-3.5 border shadow-sm space-y-2 ${
-                                    isMine ? accentTheme.myBubbleClass : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  className={`rounded-2xl p-3.5 border shadow-md space-y-2 ${
+                                    isMine ? accentTheme.myBubbleClass : incomingBubbleClass
                                   }`}
                                 >
                                   <p className="text-xs font-bold truncate">{m.fileName}</p>
@@ -1770,15 +1814,17 @@ export default function PadXConnectPage() {
                                 </div>
                               ) : (
                                 <div
-                                  className={`rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-wrap break-words border shadow-sm ${
+                                  className={`rounded-2xl px-3.5 py-2 text-xs whitespace-pre-wrap break-words border shadow-md ${
                                     isMine
-                                      ? accentTheme.myBubbleClass
-                                      : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                      ? `${accentTheme.myBubbleClass} rounded-tr-sm`
+                                      : `${incomingBubbleClass} rounded-tl-sm`
                                   }`}
                                 >
                                   {renderFormattedText(m.text || "")}
                                   <div className="flex items-center justify-end gap-1 mt-1 opacity-70 text-[9px] font-mono">
+                                    {isStarred && <Star size={9} className="text-amber-400 fill-amber-400" />}
                                     {m.edited && <span>(edited)</span>}
+                                    <span>{timeStr}</span>
                                     {isMine && (
                                       isSeenByOther ? (
                                         <CheckCheck size={12} className="text-sky-300" />
@@ -1833,7 +1879,7 @@ export default function PadXConnectPage() {
 
                         {/* Hover Message Actions */}
                         {!m.deleted && (
-                          <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 p-1 rounded-xl glass-frosted border border-white/15 shrink-0">
+                          <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 p-1 rounded-xl bg-white/88 dark:bg-zinc-900/88 backdrop-blur-xl border border-slate-900/10 dark:border-white/15 shadow-lg shrink-0">
                             <button
                               onClick={() => setReactingMsgId(reactingMsgId === m.id ? null : m.id)}
                               className="p-1 rounded-lg hover:bg-white/10"
@@ -1913,7 +1959,7 @@ export default function PadXConnectPage() {
 
               {/* Reply / Edit Preview Bar */}
               {(replyingTo || editingMsg) && (
-                <div className="mx-3 mb-1 px-3.5 py-2 rounded-2xl glass-frosted border border-slate-300/60 dark:border-white/15 flex items-center justify-between gap-2 text-xs">
+                <div className="mx-3 mb-1.5 px-3.5 py-2 rounded-2xl bg-white/88 dark:bg-zinc-900/88 backdrop-blur-2xl border border-slate-900/10 dark:border-white/15 flex items-center justify-between gap-2 text-xs shadow-lg">
                   <div className="min-w-0 border-l-2 border-emerald-500 pl-2.5">
                     <p className="font-bold text-emerald-500 text-[11px]">
                       {editingMsg
@@ -1930,7 +1976,7 @@ export default function PadXConnectPage() {
                       setEditingMsg(null);
                       if (editingMsg) setTextInput("");
                     }}
-                    className="p-1 rounded-full hover:bg-white/10"
+                    className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
                   >
                     <X size={13} />
                   </button>
@@ -1939,7 +1985,7 @@ export default function PadXConnectPage() {
 
               {/* Emoji & Attachment Popovers */}
               {showEmojiPicker && (
-                <div className="mx-3 mb-2 p-2.5 rounded-2xl glass-frosted border border-slate-300/70 dark:border-white/20 grid grid-cols-8 gap-1.5 w-fit shadow-xl">
+                <div className="mx-3 mb-2 p-2.5 rounded-2xl bg-white/92 dark:bg-zinc-900/92 backdrop-blur-2xl border border-slate-900/12 dark:border-white/15 grid grid-cols-8 gap-1.5 w-fit shadow-2xl">
                   {QUICK_EMOJIS.map((emo) => (
                     <button
                       key={emo}
@@ -1954,14 +2000,14 @@ export default function PadXConnectPage() {
               )}
 
               {showAttachMenu && (
-                <div className="mx-3 mb-2 p-2 rounded-2xl glass-frosted border border-slate-300/70 dark:border-white/20 grid grid-cols-2 sm:grid-cols-5 gap-1.5 w-fit shadow-xl">
+                <div className="mx-3 mb-2 p-2 rounded-2xl bg-white/92 dark:bg-zinc-900/92 backdrop-blur-2xl border border-slate-900/12 dark:border-white/15 grid grid-cols-2 sm:grid-cols-5 gap-1.5 w-fit shadow-2xl">
                   <button
                     type="button"
                     onClick={() => {
                       setShowAttachMenu(false);
                       imageInputRef.current?.click();
                     }}
-                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 text-xs font-bold flex items-center gap-1.5"
                   >
                     <ImageIcon size={14} className="text-emerald-500" /> Photo
                   </button>
@@ -1971,7 +2017,7 @@ export default function PadXConnectPage() {
                       setShowAttachMenu(false);
                       fileInputRef.current?.click();
                     }}
-                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 text-xs font-bold flex items-center gap-1.5"
                   >
                     <FileText size={14} className="text-sky-400" /> Document
                   </button>
@@ -1981,7 +2027,7 @@ export default function PadXConnectPage() {
                       setShowAttachMenu(false);
                       setPollModalOpen(true);
                     }}
-                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 text-xs font-bold flex items-center gap-1.5"
                   >
                     <BarChart2 size={14} className="text-amber-400" /> Poll
                   </button>
@@ -1991,7 +2037,7 @@ export default function PadXConnectPage() {
                       setShowAttachMenu(false);
                       startChatLiveMedia("screen");
                     }}
-                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 text-xs font-bold flex items-center gap-1.5"
                   >
                     <Monitor size={14} className="text-indigo-400" /> Screen
                   </button>
@@ -2001,17 +2047,17 @@ export default function PadXConnectPage() {
                       setShowAttachMenu(false);
                       startChatLiveMedia("camera");
                     }}
-                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/8 dark:hover:bg-white/14 text-xs font-bold flex items-center gap-1.5"
                   >
                     <Video size={14} className="text-rose-400" /> Camera
                   </button>
                 </div>
               )}
 
-              {/* Composer */}
+              {/* Floating Frosted Pill Composer */}
               <form
                 onSubmit={handleSendText}
-                className="p-3 border-t border-slate-300/60 dark:border-white/10 glass-frosted flex items-center gap-2 shrink-0"
+                className="mx-3 mb-3 px-3 py-2 rounded-3xl border border-slate-900/10 dark:border-white/15 bg-white/85 dark:bg-zinc-950/82 backdrop-blur-2xl backdrop-saturate-150 shadow-xl flex items-center gap-1.5 shrink-0"
               >
                 <input
                   ref={fileInputRef}

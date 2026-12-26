@@ -88,12 +88,12 @@ export default function ConnectThemeModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-3xl glass-frosted border border-slate-300/70 dark:border-white/20 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-md rounded-3xl bg-white/92 dark:bg-zinc-900/92 backdrop-blur-2xl border border-slate-900/12 dark:border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-slate-300/50 dark:border-white/10 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-900/10 dark:border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl glass-clear border border-white/15">
+            <div className="p-2 rounded-xl bg-slate-900/5 dark:bg-white/10 border border-slate-900/10 dark:border-white/15">
               {isThread ? <Palette size={16} /> : <Sparkles size={16} />}
             </div>
             <div>
@@ -286,11 +286,11 @@ export default function ConnectThemeModal({
                     }}
                   >
                     <div
-                      className="absolute inset-0 bg-cover"
+                      className="absolute -inset-[10%] bg-cover bg-no-repeat"
                       style={{
                         backgroundImage: `url(${activeCustomUrl})`,
                         backgroundPosition: `${activePosX}% ${activePosY}%`,
-                        transform: `scale(${activeScale / 100})`,
+                        transform: `translate(${(50 - activePosX) * 0.18}%, ${(50 - activePosY) * 0.18}%) scale(${activeScale / 100})`,
                         filter: activeBlur ? `blur(${activeBlur}px)` : undefined,
                       }}
                     />

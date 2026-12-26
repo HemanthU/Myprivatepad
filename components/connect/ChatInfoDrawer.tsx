@@ -133,8 +133,8 @@ export default function ChatInfoDrawer({
   if (!open) return null;
 
   return (
-    <aside className="w-full sm:w-80 border-l border-slate-300/60 dark:border-white/10 glass-frosted flex flex-col shrink-0 h-full z-20">
-      <div className="px-4 py-3 border-b border-slate-300/50 dark:border-white/10 flex items-center justify-between">
+    <aside className="w-full sm:w-80 border-l border-slate-900/10 dark:border-white/12 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-2xl backdrop-saturate-150 flex flex-col shrink-0 h-full z-20 shadow-2xl">
+      <div className="px-4 py-3 border-b border-slate-900/10 dark:border-white/10 flex items-center justify-between">
         <span className="text-xs font-extrabold uppercase tracking-wider">
           {thread.kind === "device" ? "Device Info" : "Room Info"}
         </span>
