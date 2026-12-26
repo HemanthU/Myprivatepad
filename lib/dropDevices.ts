@@ -85,6 +85,12 @@ export function upsertPairedDevice(device: PairedDevice): PairedDevice[] {
   return current;
 }
 
+export function removePairedDevice(deviceId: string): PairedDevice[] {
+  const next = getPairedDevices().filter((d) => d.deviceId !== deviceId);
+  savePairedDevices(next);
+  return next;
+}
+
 export function isDeviceOnline(lastSeenIso?: string | null): boolean {
   if (!lastSeenIso) return false;
   return Date.now() - new Date(lastSeenIso).getTime() < 45_000;

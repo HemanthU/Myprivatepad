@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   collection,
@@ -13,14 +13,29 @@ import {
   setDoc,
   getDoc,
   updateDoc,
+  arrayUnion,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import PadXLogo from "@/components/ui/PadXLogo";
+import AntigravityParticles from "@/components/ui/AntigravityParticles";
+import ConnectThemeModal from "@/components/connect/ConnectThemeModal";
+import ChatInfoDrawer from "@/components/connect/ChatInfoDrawer";
+import PollModal from "@/components/connect/PollModal";
+import ForwardModal from "@/components/connect/ForwardModal";
+import {
+  BUBBLE_ACCENTS,
+  ConnectBackgroundConfig,
+  QUICK_EMOJIS,
+  REACTION_EMOJIS,
+  ThreadThemeConfig,
+  WALLPAPER_PRESETS,
+} from "@/lib/connectThemes";
 import {
   PairedDevice,
   getOrCreateLocalDevice,
   getPairedDevices,
+  removePairedDevice,
   upsertPairedDevice,
   isDeviceOnline,
 } from "@/lib/dropDevices";
@@ -44,13 +59,37 @@ import {
   Square as StopIcon,
   X,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Palette,
+  Search,
+  Info,
+  Smile,
+  Reply,
+  Star,
+  Trash2,
+  Forward,
+  Pin,
+  Pencil,
+  Check,
+  CheckCheck,
+  BarChart2,
+  BellOff,
+  Clock,
+  Image as ImageIcon,
+  FileText,
 } from "lucide-react";
+
+interface PollOption {
+  text: string;
+  votes: string[];
+}
 
 interface ChatMessage {
   id: string;
   senderId: string;
   senderName: string;
-  type: "text" | "drop" | "image" | "audio" | "live";
+  type: "text" | "drop" | "image" | "audio" | "live" | "poll";
   text?: string;
   mediaUrl?: string;
   thumbUrl?: string;
@@ -59,7 +98,37 @@ interface ChatMessage {
   fileName?: string;
   fileSize?: number;
   createdAt: string;
+  replyTo?: {
+    id: string;
+    senderName: string;
+    text: string;
+  };
+  reactions?: Record<string, string>;
+  starredBy?: string[];
+  seenBy?: string[];
+  edited?: boolean;
+  deleted?: boolean;
+  forwarded?: boolean;
+  expiresAt?: string;
+  pollQuestion?: string;
+  pollOptions?: PollOption[];
 }
+
+interface ThreadMeta {
+  pinnedMessage?: { id: string; senderName: string; text: string } | null;
+  disappearingSeconds?: number;
+  typing?: Record<string, { name: string; at: number }>;
+}
+
+type ActiveThread =
+  | { kind: "device"; id: string; name: string }
+  | { kind: "room"; id: string; name: string };
+
+const DEFAULT_GLOBAL_BG: ConnectBackgroundConfig = {
+  wallpaper: "particles",
+  blurPx: 0,
+  dimOpacity: 0.25,
+};
 
 const createTinyBlurPreview = (file: File): Promise<string | undefined> =>
   new Promise((resolve) => {
@@ -103,44 +172,119 @@ const isImageDropMessage = (m: ChatMessage) => {
   return /\.(png|jpe?g|gif|webp|bmp|svg|heic|avif)$/.test(name);
 };
 
-type ActiveThread =
-  | { kind: "device"; id: string; name: string }
-  | { kind: "room"; id: string; name: string };
+const playPopSound = () => {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(620, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.12);
+  } catch {}
+};
 
 export default function PadXConnectPage() {
   const router = useRouter();
   const { toast } = useToast();
 
+  const [isDark, setIsDark] = useState(true);
   const [localDevice, setLocalDevice] = useState({ deviceId: "", deviceName: "PadX Device" });
   const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
   const [rooms, setRooms] = useState<string[]>([]);
   const [onlineMap, setOnlineMap] = useState<Record<string, boolean>>({});
   const [activeThread, setActiveThread] = useState<ActiveThread | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [textInput, setTextInput] = useState("");
+  const [threadMeta, setThreadMeta] = useState<ThreadMeta>({});
+
+  // UI & Layout state
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarSearch, setSidebarSearch] = useState("");
+  const [showAddBar, setShowAddBar] = useState<"pair" | "room" | null>(null);
   const [newRoomInput, setNewRoomInput] = useState("");
   const [pairInput, setPairInput] = useState("");
-  const [showAddBar, setShowAddBar] = useState<"pair" | "room" | null>(null);
+  const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [draggingOver, setDraggingOver] = useState(false);
+
+  // Composer & Message Actions state
+  const [textInput, setTextInput] = useState("");
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
+  const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null);
+  const [reactingMsgId, setReactingMsgId] = useState<string | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+
+  // Media / WebRTC state
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [livePreviewKind, setLivePreviewKind] = useState<"screen" | "camera" | null>(null);
   const [downloadedDrops, setDownloadedDrops] = useState<Record<string, string>>({});
   const [downloadingDrops, setDownloadingDrops] = useState<Record<string, number>>({});
 
+  // Themes & Personalization
+  const [globalBg, setGlobalBg] = useState<ConnectBackgroundConfig>(DEFAULT_GLOBAL_BG);
+  const [threadThemes, setThreadThemes] = useState<Record<string, ThreadThemeConfig>>({});
+  const [themeModalMode, setThemeModalMode] = useState<"global" | "thread" | null>(null);
+  const [pinnedThreads, setPinnedThreads] = useState<string[]>([]);
+  const [mutedThreads, setMutedThreads] = useState<string[]>([]);
+  const [hiddenMsgIds, setHiddenMsgIds] = useState<string[]>([]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const activePeersRef = useRef<RTCPeerConnection[]>([]);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const liveStreamRef = useRef<MediaStream | null>(null);
   const liveVideoPreviewRef = useRef<HTMLVideoElement>(null);
+  const lastTypingSentRef = useRef<number>(0);
+  const prevMsgCountRef = useRef<number>(0);
 
+  // Watch html.dark class for live theme sync
+  useEffect(() => {
+    const syncDark = () => setIsDark(document.documentElement.classList.contains("dark"));
+    syncDark();
+    const obs = new MutationObserver(syncDark);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
+
+  // Load persisted settings & device info
   useEffect(() => {
     const dev = getOrCreateLocalDevice();
     setLocalDevice(dev);
-    const saved = getPairedDevices();
-    setPairedDevices(saved);
+    setPairedDevices(getPairedDevices());
     try {
       const savedRooms = JSON.parse(localStorage.getItem("padx_connect_rooms") || "[]");
       if (Array.isArray(savedRooms)) setRooms(savedRooms);
+
+      const savedSidebar = localStorage.getItem("padx_connect_sidebar");
+      if (savedSidebar !== null) setSidebarOpen(savedSidebar === "true");
+
+      const savedGlobalBg = localStorage.getItem("padx_connect_global_bg");
+      if (savedGlobalBg) setGlobalBg({ ...DEFAULT_GLOBAL_BG, ...JSON.parse(savedGlobalBg) });
+
+      const savedThreadThemes = localStorage.getItem("padx_connect_thread_themes");
+      if (savedThreadThemes) setThreadThemes(JSON.parse(savedThreadThemes));
+
+      const savedPinned = localStorage.getItem("padx_connect_pinned");
+      if (savedPinned) setPinnedThreads(JSON.parse(savedPinned));
+
+      const savedMuted = localStorage.getItem("padx_connect_muted");
+      if (savedMuted) setMutedThreads(JSON.parse(savedMuted));
+
+      const savedHidden = localStorage.getItem("padx_connect_hidden_msgs");
+      if (savedHidden) setHiddenMsgIds(JSON.parse(savedHidden));
     } catch {}
 
     return () => {
@@ -167,10 +311,19 @@ export default function PadXConnectPage() {
     return () => unsubs.forEach((u) => u());
   }, [pairedDevices]);
 
-  // Listen to messages for active thread
+  const getThreadDocKey = (thread: ActiveThread) =>
+    thread.kind === "device"
+      ? `connect_${[localDevice.deviceId, thread.id].sort().join("__")}`
+      : `drop_room_${thread.id}`;
+
+  const threadKeyId = (t: ActiveThread) => `${t.kind}:${t.id}`;
+
+  // Listen to messages + metadata for active thread
   useEffect(() => {
     if (!activeThread || !localDevice.deviceId) {
       setMessages([]);
+      setThreadMeta({});
+      prevMsgCountRef.current = 0;
       return;
     }
 
@@ -182,33 +335,205 @@ export default function PadXConnectPage() {
     const q = query(
       collection(db, "files", docKey, "messages"),
       orderBy("createdAt", "asc"),
-      limit(100)
+      limit(150)
     );
-    const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, "id">) }));
+
+    const unsubMsgs = onSnapshot(q, (snap) => {
+      const now = Date.now();
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, "id">) }))
+        .filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now);
+
+      // Sound alert on incoming new message
+      if (prevMsgCountRef.current > 0 && list.length > prevMsgCountRef.current) {
+        const newest = list[list.length - 1];
+        if (
+          newest &&
+          newest.senderId !== localDevice.deviceId &&
+          !mutedThreads.includes(threadKeyId(activeThread))
+        ) {
+          playPopSound();
+        }
+      }
+      prevMsgCountRef.current = list.length;
       setMessages(list);
+
+      // Mark unread incoming messages as seen
+      list.forEach((m) => {
+        if (
+          m.senderId !== localDevice.deviceId &&
+          !m.deleted &&
+          !(m.seenBy || []).includes(localDevice.deviceId)
+        ) {
+          updateDoc(doc(db, "files", docKey, "messages", m.id), {
+            seenBy: arrayUnion(localDevice.deviceId),
+          }).catch(() => {});
+        }
+      });
+
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
     });
-    return () => unsub();
-  }, [activeThread, localDevice.deviceId]);
 
-  const getThreadDocKey = (thread: ActiveThread) =>
-    thread.kind === "device"
-      ? `connect_${[localDevice.deviceId, thread.id].sort().join("__")}`
-      : `drop_room_${thread.id}`;
+    const unsubMeta = onSnapshot(doc(db, "files", docKey), (snap) => {
+      setThreadMeta((snap.data() as ThreadMeta) || {});
+    });
+
+    return () => {
+      unsubMsgs();
+      unsubMeta();
+    };
+  }, [activeThread, localDevice.deviceId, mutedThreads]);
+
+  // Persistence helpers
+  const toggleSidebar = () => {
+    const next = !sidebarOpen;
+    setSidebarOpen(next);
+    localStorage.setItem("padx_connect_sidebar", String(next));
+  };
+
+  const updateGlobalBg = (next: ConnectBackgroundConfig) => {
+    setGlobalBg(next);
+    try {
+      localStorage.setItem("padx_connect_global_bg", JSON.stringify(next));
+    } catch {
+      toast("Image too large to save in browser storage.", "error");
+    }
+  };
+
+  const updateThreadTheme = (tKey: string, next: ThreadThemeConfig) => {
+    const updated = { ...threadThemes, [tKey]: next };
+    setThreadThemes(updated);
+    try {
+      localStorage.setItem("padx_connect_thread_themes", JSON.stringify(updated));
+    } catch {
+      toast("Image too large to save in browser storage.", "error");
+    }
+  };
+
+  const resetThreadTheme = (tKey: string) => {
+    const updated = { ...threadThemes };
+    delete updated[tKey];
+    setThreadThemes(updated);
+    localStorage.setItem("padx_connect_thread_themes", JSON.stringify(updated));
+  };
+
+  const togglePinThread = (tKey: string) => {
+    const next = pinnedThreads.includes(tKey)
+      ? pinnedThreads.filter((k) => k !== tKey)
+      : [tKey, ...pinnedThreads];
+    setPinnedThreads(next);
+    localStorage.setItem("padx_connect_pinned", JSON.stringify(next));
+  };
+
+  const toggleMuteThread = (tKey: string) => {
+    const next = mutedThreads.includes(tKey)
+      ? mutedThreads.filter((k) => k !== tKey)
+      : [...mutedThreads, tKey];
+    setMutedThreads(next);
+    localStorage.setItem("padx_connect_muted", JSON.stringify(next));
+  };
+
+  const hideMessageLocally = (msgId: string) => {
+    const next = Array.from(new Set([...hiddenMsgIds, msgId]));
+    setHiddenMsgIds(next);
+    localStorage.setItem("padx_connect_hidden_msgs", JSON.stringify(next));
+  };
+
+  const getExpiryIso = () => {
+    const secs = threadMeta.disappearingSeconds || 0;
+    if (!secs) return undefined;
+    return new Date(Date.now() + secs * 1000).toISOString();
+  };
+
+  const notifyTyping = () => {
+    if (!activeThread || !localDevice.deviceId) return;
+    const now = Date.now();
+    if (now - lastTypingSentRef.current < 2200) return;
+    lastTypingSentRef.current = now;
+    const docKey = getThreadDocKey(activeThread);
+    setDoc(
+      doc(db, "files", docKey),
+      { typing: { [localDevice.deviceId]: { name: localDevice.deviceName, at: now } } },
+      { merge: true }
+    ).catch(() => {});
+  };
 
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeThread || !textInput.trim()) return;
     const msg = textInput.trim();
-    setTextInput("");
     const docKey = getThreadDocKey(activeThread);
+    setTextInput("");
+    setShowEmojiPicker(false);
+
+    if (editingMsg) {
+      const targetId = editingMsg.id;
+      setEditingMsg(null);
+      await updateDoc(doc(db, "files", docKey, "messages", targetId), {
+        text: msg,
+        edited: true,
+      });
+      return;
+    }
+
+    const replyData = replyingTo
+      ? {
+          id: replyingTo.id,
+          senderName: replyingTo.senderId === localDevice.deviceId ? "You" : replyingTo.senderName,
+          text:
+            replyingTo.text ||
+            replyingTo.fileName ||
+            (replyingTo.type === "image" ? "Photo" : replyingTo.type === "audio" ? "Voice message" : "Message"),
+        }
+      : undefined;
+    setReplyingTo(null);
+
+    const expiresAt = getExpiryIso();
     await addDoc(collection(db, "files", docKey, "messages"), {
       senderId: localDevice.deviceId,
       senderName: localDevice.deviceName,
       type: "text",
       text: msg,
+      seenBy: [localDevice.deviceId],
+      ...(replyData ? { replyTo: replyData } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
       createdAt: new Date().toISOString(),
+    });
+  };
+
+  const handleSendPoll = async (question: string, options: string[]) => {
+    if (!activeThread) return;
+    const docKey = getThreadDocKey(activeThread);
+    const expiresAt = getExpiryIso();
+    await addDoc(collection(db, "files", docKey, "messages"), {
+      senderId: localDevice.deviceId,
+      senderName: localDevice.deviceName,
+      type: "poll",
+      pollQuestion: question,
+      pollOptions: options.map((text) => ({ text, votes: [] })),
+      seenBy: [localDevice.deviceId],
+      ...(expiresAt ? { expiresAt } : {}),
+      createdAt: new Date().toISOString(),
+    });
+  };
+
+  const handleVotePoll = async (m: ChatMessage, optionIndex: number) => {
+    if (!activeThread || !m.pollOptions) return;
+    const docKey = getThreadDocKey(activeThread);
+    const updated = m.pollOptions.map((opt, idx) => {
+      const hasVoted = opt.votes.includes(localDevice.deviceId);
+      if (idx === optionIndex) {
+        return {
+          ...opt,
+          votes: hasVoted
+            ? opt.votes.filter((v) => v !== localDevice.deviceId)
+            : [...opt.votes, localDevice.deviceId],
+        };
+      }
+      return opt;
+    });
+    await updateDoc(doc(db, "files", docKey, "messages", m.id), {
+      pollOptions: updated,
     });
   };
 
@@ -298,8 +623,8 @@ export default function PadXConnectPage() {
         setDownloadedDrops((prev) => ({ ...prev, [dropId]: localUrl }));
       }
 
-      // Post file bubble in chat
       const docKey = getThreadDocKey(activeThread);
+      const expiresAt = getExpiryIso();
       await addDoc(collection(db, "files", docKey, "messages"), {
         senderId: localDevice.deviceId,
         senderName: localDevice.deviceName,
@@ -308,7 +633,9 @@ export default function PadXConnectPage() {
         fileName: file.name,
         fileSize: file.size,
         fileType: file.type || "application/octet-stream",
+        seenBy: [localDevice.deviceId],
         ...(thumbUrl ? { thumbUrl } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
         createdAt: new Date().toISOString(),
       });
       toast(`Shared "${file.name}" in chat (Code: ${dropId})`, "info");
@@ -448,6 +775,7 @@ export default function PadXConnectPage() {
 
   const startChatLiveMedia = async (kind: "screen" | "camera") => {
     if (!activeThread) return;
+    stopChatLiveMedia();
     try {
       let stream: MediaStream;
       if (kind === "screen") {
@@ -464,35 +792,38 @@ export default function PadXConnectPage() {
         }
       }
 
-      stopChatLiveMedia();
+      stream.getVideoTracks().forEach((t) => {
+        t.onended = () => stopChatLiveMedia();
+      });
       liveStreamRef.current = stream;
       setLivePreviewKind(kind);
 
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
       let dropId = "";
       for (let i = 0; i < 6; i++) dropId += chars[Math.floor(Math.random() * chars.length)];
-      const label = kind === "screen" ? "Live Screen Share" : "Live Video Call";
 
       const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       activePeersRef.current.push(pc);
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
-        track.onended = () => stopChatLiveMedia();
       });
 
       const dropDocId = `beam_${dropId}`;
+      const label = kind === "screen" ? "Live Screen Share" : "Live Video Call";
       pc.onicecandidate = (e) => {
         if (e.candidate) {
           addDoc(collection(db, "files", dropDocId, "senderCandidates"), e.candidate.toJSON()).catch(() => {});
         }
       };
+
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await setDoc(doc(db, "files", dropDocId), {
         padId: "__beam__",
         fileName: label,
         fileSize: 0,
-        fileType: "media/padx-live",
+        fileType: "live-stream/webrtc",
+        isLiveStream: true,
         offer: { type: offer.type, sdp: offer.sdp },
         createdAt: new Date().toISOString(),
       });
@@ -519,6 +850,7 @@ export default function PadXConnectPage() {
         type: "live",
         dropCode: dropId,
         fileName: label,
+        seenBy: [localDevice.deviceId],
         createdAt: new Date().toISOString(),
       });
       toast(`${label} started in chat!`, "success");
@@ -536,6 +868,7 @@ export default function PadXConnectPage() {
     }
     const b64 = uint8ToBase64(new Uint8Array(await file.arrayBuffer()));
     const dataUrl = `data:${file.type || "image/jpeg"};base64,${b64}`;
+    const expiresAt = getExpiryIso();
     await addDoc(collection(db, "files", getThreadDocKey(activeThread), "messages"), {
       senderId: localDevice.deviceId,
       senderName: localDevice.deviceName,
@@ -543,6 +876,8 @@ export default function PadXConnectPage() {
       mediaUrl: dataUrl,
       fileName: file.name,
       fileSize: file.size,
+      seenBy: [localDevice.deviceId],
+      ...(expiresAt ? { expiresAt } : {}),
       createdAt: new Date().toISOString(),
     });
   };
@@ -567,6 +902,7 @@ export default function PadXConnectPage() {
         const fileName = `voice-${Date.now()}.webm`;
         if (blob.size <= 650 * 1024) {
           const b64 = uint8ToBase64(new Uint8Array(await blob.arrayBuffer()));
+          const expiresAt = getExpiryIso();
           await addDoc(collection(db, "files", getThreadDocKey(activeThread), "messages"), {
             senderId: localDevice.deviceId,
             senderName: localDevice.deviceName,
@@ -574,6 +910,8 @@ export default function PadXConnectPage() {
             mediaUrl: `data:audio/webm;base64,${b64}`,
             fileName,
             fileSize: blob.size,
+            seenBy: [localDevice.deviceId],
+            ...(expiresAt ? { expiresAt } : {}),
             createdAt: new Date().toISOString(),
           });
         } else {
@@ -585,6 +923,89 @@ export default function PadXConnectPage() {
       setRecordingVoice(true);
     } catch {
       toast("Microphone permission denied.", "error");
+    }
+  };
+
+  const handleReact = async (m: ChatMessage, emoji: string) => {
+    if (!activeThread) return;
+    const docKey = getThreadDocKey(activeThread);
+    const current = { ...(m.reactions || {}) };
+    if (current[localDevice.deviceId] === emoji) {
+      delete current[localDevice.deviceId];
+    } else {
+      current[localDevice.deviceId] = emoji;
+    }
+    setReactingMsgId(null);
+    await updateDoc(doc(db, "files", docKey, "messages", m.id), { reactions: current });
+  };
+
+  const handleToggleStar = async (m: ChatMessage) => {
+    if (!activeThread) return;
+    const docKey = getThreadDocKey(activeThread);
+    const list = m.starredBy || [];
+    const next = list.includes(localDevice.deviceId)
+      ? list.filter((id) => id !== localDevice.deviceId)
+      : [...list, localDevice.deviceId];
+    await updateDoc(doc(db, "files", docKey, "messages", m.id), { starredBy: next });
+  };
+
+  const handleDeleteForEveryone = async (m: ChatMessage) => {
+    if (!activeThread || m.senderId !== localDevice.deviceId) return;
+    const docKey = getThreadDocKey(activeThread);
+    await updateDoc(doc(db, "files", docKey, "messages", m.id), {
+      deleted: true,
+      text: "",
+      mediaUrl: "",
+      thumbUrl: "",
+    });
+  };
+
+  const handlePinMessage = async (m: ChatMessage | null) => {
+    if (!activeThread) return;
+    const docKey = getThreadDocKey(activeThread);
+    await setDoc(
+      doc(db, "files", docKey),
+      {
+        pinnedMessage: m
+          ? {
+              id: m.id,
+              senderName: m.senderId === localDevice.deviceId ? "You" : m.senderName,
+              text: m.text || m.fileName || m.pollQuestion || "Media",
+            }
+          : null,
+      },
+      { merge: true }
+    );
+  };
+
+  const handleForwardToTarget = async (target: ActiveThread) => {
+    if (!forwardingMsg) return;
+    const docKey = getThreadDocKey(target);
+    await addDoc(collection(db, "files", docKey, "messages"), {
+      senderId: localDevice.deviceId,
+      senderName: localDevice.deviceName,
+      type: forwardingMsg.type,
+      ...(forwardingMsg.text ? { text: forwardingMsg.text } : {}),
+      ...(forwardingMsg.mediaUrl ? { mediaUrl: forwardingMsg.mediaUrl } : {}),
+      ...(forwardingMsg.thumbUrl ? { thumbUrl: forwardingMsg.thumbUrl } : {}),
+      ...(forwardingMsg.fileType ? { fileType: forwardingMsg.fileType } : {}),
+      ...(forwardingMsg.dropCode ? { dropCode: forwardingMsg.dropCode } : {}),
+      ...(forwardingMsg.fileName ? { fileName: forwardingMsg.fileName } : {}),
+      ...(forwardingMsg.fileSize ? { fileSize: forwardingMsg.fileSize } : {}),
+      forwarded: true,
+      seenBy: [localDevice.deviceId],
+      createdAt: new Date().toISOString(),
+    });
+    toast(`Forwarded to ${target.name}`, "success");
+    setForwardingMsg(null);
+  };
+
+  const jumpToMessage = (msgId: string) => {
+    const el = document.getElementById(`msg-${msgId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightedMsgId(msgId);
+      setTimeout(() => setHighlightedMsgId(null), 1600);
     }
   };
 
@@ -626,11 +1047,164 @@ export default function PadXConnectPage() {
     setActiveThread({ kind: "room", id: cleaned, name: `Room ${cleaned}` });
   };
 
+  // Effective Theme & Background resolution
+  const activeKey = activeThread ? threadKeyId(activeThread) : "";
+  const activeThreadTheme: ThreadThemeConfig = (activeKey && threadThemes[activeKey]) || {
+    wallpaper: "inherit",
+    accent: "emerald",
+  };
+  const accentTheme = BUBBLE_ACCENTS[activeThreadTheme.accent || "emerald"];
+
+  const effectiveWallpaper =
+    activeThread && activeThreadTheme.wallpaper !== "inherit"
+      ? activeThreadTheme.wallpaper
+      : globalBg.wallpaper;
+  const effectiveCustomImg =
+    activeThread && activeThreadTheme.wallpaper === "custom"
+      ? activeThreadTheme.customImageUrl
+      : globalBg.customImageUrl;
+  const effectiveBlur =
+    activeThread && activeThreadTheme.wallpaper !== "inherit"
+      ? activeThreadTheme.blurPx ?? 0
+      : globalBg.blurPx;
+  const effectiveDim =
+    activeThread && activeThreadTheme.wallpaper !== "inherit"
+      ? activeThreadTheme.dimOpacity ?? 0.25
+      : globalBg.dimOpacity;
+
+  const renderBackgroundLayer = () => {
+    if (effectiveWallpaper === "particles") {
+      return <AntigravityParticles isDark={isDark} />;
+    }
+    if (effectiveWallpaper === "custom" && effectiveCustomImg) {
+      return (
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+          <div
+            className="absolute inset-0 bg-cover bg-center scale-105"
+            style={{
+              backgroundImage: `url(${effectiveCustomImg})`,
+              filter: effectiveBlur ? `blur(${effectiveBlur}px)` : undefined,
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              backgroundColor: isDark
+                ? `rgba(0, 0, 0, ${effectiveDim})`
+                : `rgba(255, 255, 255, ${effectiveDim * 0.7})`,
+            }}
+          />
+        </div>
+      );
+    }
+    const preset = WALLPAPER_PRESETS[effectiveWallpaper] || WALLPAPER_PRESETS.minimal;
+    return (
+      <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+        <div
+          className="absolute inset-0"
+          style={{
+            background: isDark ? preset.darkStyle : preset.lightStyle,
+            filter: effectiveBlur ? `blur(${effectiveBlur}px)` : undefined,
+          }}
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundColor: isDark
+              ? `rgba(0, 0, 0, ${effectiveDim * 0.6})`
+              : `rgba(255, 255, 255, ${effectiveDim * 0.35})`,
+          }}
+        />
+      </div>
+    );
+  };
+
+  // Filtered & sorted sidebar threads
+  const sortedDevices = useMemo(() => {
+    const q = sidebarSearch.trim().toLowerCase();
+    return [...pairedDevices]
+      .filter((d) => !q || d.deviceName.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aPin = pinnedThreads.includes(`device:${a.deviceId}`) ? 1 : 0;
+        const bPin = pinnedThreads.includes(`device:${b.deviceId}`) ? 1 : 0;
+        return bPin - aPin;
+      });
+  }, [pairedDevices, sidebarSearch, pinnedThreads]);
+
+  const sortedRooms = useMemo(() => {
+    const q = sidebarSearch.trim().toLowerCase();
+    return [...rooms]
+      .filter((r) => !q || r.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aPin = pinnedThreads.includes(`room:${a}`) ? 1 : 0;
+        const bPin = pinnedThreads.includes(`room:${b}`) ? 1 : 0;
+        return bPin - aPin;
+      });
+  }, [rooms, sidebarSearch, pinnedThreads]);
+
+  // Typing status for current thread
+  const typingNames = useMemo(() => {
+    const now = Date.now();
+    const map = threadMeta.typing || {};
+    return Object.entries(map)
+      .filter(([id, val]) => id !== localDevice.deviceId && now - val.at < 4500)
+      .map(([, val]) => val.name);
+  }, [threadMeta.typing, localDevice.deviceId]);
+
+  const visibleMessages = useMemo(() => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    return messages.filter((m) => {
+      if (hiddenMsgIds.includes(m.id)) return false;
+      if (!q) return true;
+      return (
+        (m.text || "").toLowerCase().includes(q) ||
+        (m.fileName || "").toLowerCase().includes(q) ||
+        (m.pollQuestion || "").toLowerCase().includes(q)
+      );
+    });
+  }, [messages, hiddenMsgIds, chatSearchQuery]);
+
+  const renderFormattedText = (text: string) => {
+    const codeMatch = text.match(/^```([\s\S]*)```$/);
+    if (codeMatch) {
+      return (
+        <pre className="p-2.5 rounded-xl bg-black/40 text-emerald-300 font-mono text-[11px] overflow-x-auto border border-white/10">
+          <code>{codeMatch[1].trim()}</code>
+        </pre>
+      );
+    }
+    const parts = text.split(/(https?:\/\/[^\s]+)/gi);
+    return parts.map((part, idx) =>
+      /^https?:\/\//i.test(part) ? (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noreferrer"
+          className="underline decoration-emerald-400/70 underline-offset-2 hover:opacity-80 break-all"
+        >
+          {part}
+        </a>
+      ) : (
+        <React.Fragment key={idx}>{part}</React.Fragment>
+      )
+    );
+  };
+
   return (
-    <div className="h-screen bg-background text-foreground flex flex-col font-sans overflow-hidden">
+    <div className="h-screen bg-background text-foreground flex flex-col font-sans overflow-hidden relative">
+      {renderBackgroundLayer()}
+
       {/* Top Bar */}
-      <header className="w-full px-4 sm:px-6 py-3 border-b border-slate-300/60 dark:border-white/10 glass-frosted flex items-center justify-between shrink-0 z-20">
-        <div className="flex items-center gap-3">
+      <header className="w-full px-4 sm:px-5 py-2.5 border-b border-slate-300/60 dark:border-white/10 glass-frosted flex items-center justify-between shrink-0 z-20 relative">
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={toggleSidebar}
+            className="hidden md:inline-flex p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+            title={sidebarOpen ? "Collapse Sidebar" : "Expand Sidebar"}
+          >
+            {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+          </button>
           <button
             onClick={() => router.push("/drop")}
             className="p-1.5 rounded-full glass-clear hover:glass-frosted border border-slate-300 dark:border-white/15"
@@ -646,7 +1220,15 @@ export default function PadXConnectPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-clear border border-slate-300/60 dark:border-white/15 text-xs font-bold">
+          <button
+            onClick={() => setThemeModalMode("global")}
+            className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 flex items-center gap-1.5 text-xs font-bold"
+            title="Customize Background & Wallpaper"
+          >
+            <Palette size={15} />
+            <span className="hidden sm:inline">Wallpaper</span>
+          </button>
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-clear border border-slate-300/60 dark:border-white/15 text-xs font-bold">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             {localDevice.deviceName}
           </span>
@@ -655,26 +1237,43 @@ export default function PadXConnectPage() {
       </header>
 
       {/* Main Split Chat Layout */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar: Devices & Rooms */}
+      <div className="flex-1 flex overflow-hidden relative z-10">
+        {/* Collapsible Sidebar */}
         <aside
-          className={`w-full md:w-80 border-r border-slate-300/60 dark:border-white/10 glass-frosted flex flex-col shrink-0 ${
-            activeThread ? "hidden md:flex" : "flex"
-          }`}
+          className={`border-r border-slate-300/60 dark:border-white/10 glass-frosted flex flex-col shrink-0 transition-all duration-300 ${
+            activeThread ? "hidden md:flex" : "flex w-full"
+          } ${sidebarOpen ? "md:w-80" : "md:w-0 md:overflow-hidden md:border-r-0"}`}
         >
-          <div className="p-3 border-b border-slate-300/50 dark:border-white/10 flex items-center gap-2">
-            <button
-              onClick={() => setShowAddBar(showAddBar === "pair" ? null : "pair")}
-              className="flex-1 py-2 px-3 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center justify-center gap-1.5"
-            >
-              <Plus size={13} /> Pair Device
-            </button>
-            <button
-              onClick={() => setShowAddBar(showAddBar === "room" ? null : "room")}
-              className="flex-1 py-2 px-3 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center justify-center gap-1.5"
-            >
-              <Users size={13} /> Join Room
-            </button>
+          {/* Sidebar Search + Add Buttons */}
+          <div className="p-3 border-b border-slate-300/50 dark:border-white/10 space-y-2.5">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-2xl glass-clear border border-slate-300/60 dark:border-white/15">
+              <Search size={13} className="text-slate-400 shrink-0" />
+              <input
+                value={sidebarSearch}
+                onChange={(e) => setSidebarSearch(e.target.value)}
+                placeholder="Search devices or rooms..."
+                className="flex-1 bg-transparent text-xs outline-none"
+              />
+              {sidebarSearch && (
+                <button onClick={() => setSidebarSearch("")} className="text-slate-400 hover:text-foreground">
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowAddBar(showAddBar === "pair" ? null : "pair")}
+                className="flex-1 py-2 px-3 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Plus size={13} /> Pair Device
+              </button>
+              <button
+                onClick={() => setShowAddBar(showAddBar === "room" ? null : "room")}
+                className="flex-1 py-2 px-3 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Users size={13} /> Join Room
+              </button>
+            </div>
           </div>
 
           {showAddBar === "pair" && (
@@ -709,72 +1308,116 @@ export default function PadXConnectPage() {
             <p className="px-2 pt-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-gray-400">
               Paired Devices
             </p>
-            {pairedDevices.length === 0 ? (
+            {sortedDevices.length === 0 ? (
               <p className="px-2 py-2 text-xs text-slate-500 dark:text-gray-400">No paired devices</p>
             ) : (
-              pairedDevices.map((d) => (
-                <button
-                  key={d.deviceId}
-                  onClick={() => setActiveThread({ kind: "device", id: d.deviceId, name: d.deviceName })}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition-all ${
-                    activeThread?.kind === "device" && activeThread.id === d.deviceId
-                      ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                      : "hover:glass-clear"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Laptop size={15} className="shrink-0" />
-                    <span className="text-xs font-bold truncate">{d.deviceName}</span>
-                  </div>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      onlineMap[d.deviceId] ? "bg-emerald-500" : "bg-slate-400/50"
+              sortedDevices.map((d) => {
+                const key = `device:${d.deviceId}`;
+                const isPinned = pinnedThreads.includes(key);
+                const isMuted = mutedThreads.includes(key);
+                const isActive = activeThread?.kind === "device" && activeThread.id === d.deviceId;
+                return (
+                  <button
+                    key={d.deviceId}
+                    onClick={() => setActiveThread({ kind: "device", id: d.deviceId, name: d.deviceName })}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition-all ${
+                      isActive
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
+                        : "hover:glass-clear"
                     }`}
-                  />
-                </button>
-              ))
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Laptop size={15} className="shrink-0" />
+                      <span className="text-xs font-bold truncate">{d.deviceName}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isPinned && <Pin size={11} className="opacity-65" />}
+                      {isMuted && <BellOff size={11} className="opacity-65" />}
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          onlineMap[d.deviceId] ? "bg-emerald-500" : "bg-slate-400/50"
+                        }`}
+                      />
+                    </div>
+                  </button>
+                );
+              })
             )}
 
             <p className="px-2 pt-3 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-gray-400">
               Rooms
             </p>
-            {rooms.length === 0 ? (
+            {sortedRooms.length === 0 ? (
               <p className="px-2 py-2 text-xs text-slate-500 dark:text-gray-400">No rooms joined</p>
             ) : (
-              rooms.map((r) => (
-                <button
-                  key={r}
-                  onClick={() => setActiveThread({ kind: "room", id: r, name: `Room ${r}` })}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-left transition-all ${
-                    activeThread?.kind === "room" && activeThread.id === r
-                      ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
-                      : "hover:glass-clear"
-                  }`}
-                >
-                  <Users size={15} className="shrink-0" />
-                  <span className="text-xs font-mono font-bold truncate">#{r}</span>
-                </button>
-              ))
+              sortedRooms.map((r) => {
+                const key = `room:${r}`;
+                const isPinned = pinnedThreads.includes(key);
+                const isMuted = mutedThreads.includes(key);
+                const isActive = activeThread?.kind === "room" && activeThread.id === r;
+                return (
+                  <button
+                    key={r}
+                    onClick={() => setActiveThread({ kind: "room", id: r, name: `Room ${r}` })}
+                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl text-left transition-all ${
+                      isActive
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-black shadow-md"
+                        : "hover:glass-clear"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Users size={15} className="shrink-0" />
+                      <span className="text-xs font-mono font-bold truncate">#{r}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isPinned && <Pin size={11} className="opacity-65" />}
+                      {isMuted && <BellOff size={11} className="opacity-65" />}
+                    </div>
+                  </button>
+                );
+              })
             )}
           </div>
         </aside>
 
-        {/* Right Chat & File Transfer Stream */}
-        <main className={`flex-1 flex flex-col min-w-0 ${activeThread ? "flex" : "hidden md:flex"}`}>
+        {/* Center Chat & File Transfer Stream */}
+        <main
+          className={`flex-1 flex flex-col min-w-0 relative ${activeThread ? "flex" : "hidden md:flex"}`}
+          onDragOver={(e) => {
+            if (!activeThread) return;
+            e.preventDefault();
+            setDraggingOver(true);
+          }}
+          onDragLeave={() => setDraggingOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDraggingOver(false);
+            if (!activeThread) return;
+            const dropped = Array.from(e.dataTransfer.files || []);
+            dropped.forEach((f) => handleSendFileInChat(f));
+          }}
+        >
+          {draggingOver && (
+            <div className="absolute inset-0 z-30 bg-emerald-500/15 backdrop-blur-sm border-2 border-dashed border-emerald-400 m-3 rounded-3xl flex flex-col items-center justify-center gap-2 pointer-events-none">
+              <Radio size={28} className="text-emerald-400 animate-pulse" />
+              <p className="text-sm font-extrabold">Drop files to send via P2P</p>
+            </div>
+          )}
+
           {!activeThread ? (
             <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3 text-slate-500 dark:text-gray-400">
-              <div className="w-16 h-16 rounded-3xl glass-frosted border border-slate-300/70 dark:border-white/15 flex items-center justify-center">
+              <div className="w-16 h-16 rounded-3xl glass-frosted border border-slate-300/70 dark:border-white/15 flex items-center justify-center shadow-lg">
                 <MessageSquare size={28} />
               </div>
               <p className="text-sm font-bold text-foreground">Select a Device or Room</p>
               <p className="text-xs max-w-xs">
-                Send instant messages, links, code snippets, and P2P files in a WhatsApp-style thread.
+                WhatsApp-style encrypted chat with P2P files, blurred image previews, voice notes, polls, reactions, and custom chat themes.
               </p>
             </div>
           ) : (
             <>
               {/* Thread Header */}
-              <div className="px-4 py-3 border-b border-slate-300/60 dark:border-white/10 glass-frosted flex items-center justify-between gap-3">
+              <div className="px-4 py-2.5 border-b border-slate-300/60 dark:border-white/10 glass-frosted flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     onClick={() => setActiveThread(null)}
@@ -782,44 +1425,123 @@ export default function PadXConnectPage() {
                   >
                     <ChevronLeft size={16} />
                   </button>
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-extrabold truncate">{activeThread.name}</h2>
-                    <p className="text-[10px] font-mono text-slate-500 dark:text-gray-400">
-                      {activeThread.kind === "device"
-                        ? onlineMap[activeThread.id]
-                          ? "Online"
-                          : "Offline"
-                        : "Shared Room"}
+                  <button
+                    onClick={() => setInfoDrawerOpen((v) => !v)}
+                    className="text-left min-w-0 group"
+                  >
+                    <h2 className="text-sm font-extrabold truncate group-hover:underline flex items-center gap-1.5">
+                      {activeThread.name}
+                      {threadMeta.disappearingSeconds ? (
+                        <Clock size={12} className="text-emerald-500 shrink-0" />
+                      ) : null}
+                    </h2>
+                    <p className="text-[10px] font-mono text-slate-500 dark:text-gray-400 truncate">
+                      {typingNames.length > 0 ? (
+                        <span className="text-emerald-500 font-bold animate-pulse">
+                          {typingNames.join(", ")} typing...
+                        </span>
+                      ) : activeThread.kind === "device" ? (
+                        onlineMap[activeThread.id] ? "Online • Click for info" : "Offline • Click for info"
+                      ) : (
+                        `Shared Room #${activeThread.id} • Click for info`
+                      )}
                     </p>
-                  </div>
+                  </button>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => {
+                      setChatSearchOpen((v) => !v);
+                      setChatSearchQuery("");
+                    }}
+                    className={`p-2 rounded-xl border ${
+                      chatSearchOpen
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-500"
+                        : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/15"
+                    }`}
+                    title="Search in Chat"
+                  >
+                    <Search size={14} />
+                  </button>
+                  <button
+                    onClick={() => setThemeModalMode("thread")}
+                    className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    title="Chat Theme & Wallpaper"
+                  >
+                    <Palette size={14} />
+                  </button>
                   <button
                     onClick={() => startChatLiveMedia("screen")}
-                    className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    className="hidden sm:inline-flex p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
                     title="Share Screen in Chat"
                   >
                     <Monitor size={14} />
                   </button>
                   <button
                     onClick={() => startChatLiveMedia("camera")}
-                    className="p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
+                    className="hidden sm:inline-flex p-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15"
                     title="Start Video Call in Chat"
                   >
                     <Video size={14} />
                   </button>
                   <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 text-xs font-bold flex items-center gap-1.5"
+                    onClick={() => setInfoDrawerOpen((v) => !v)}
+                    className={`p-2 rounded-xl border ${
+                      infoDrawerOpen
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-black border-transparent"
+                        : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/15"
+                    }`}
+                    title="Chat Info"
                   >
-                    <Radio size={13} /> Drop File
+                    <Info size={14} />
                   </button>
                 </div>
               </div>
 
+              {/* Search in Chat Bar */}
+              {chatSearchOpen && (
+                <div className="px-4 py-2 border-b border-slate-300/50 dark:border-white/10 glass-frosted flex items-center gap-2">
+                  <Search size={13} className="text-slate-400" />
+                  <input
+                    value={chatSearchQuery}
+                    onChange={(e) => setChatSearchQuery(e.target.value)}
+                    placeholder="Search messages, files, polls..."
+                    className="flex-1 bg-transparent text-xs outline-none"
+                    autoFocus
+                  />
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {visibleMessages.length} results
+                  </span>
+                  <button onClick={() => { setChatSearchOpen(false); setChatSearchQuery(""); }}>
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+
+              {/* Pinned Message Banner */}
+              {threadMeta.pinnedMessage && (
+                <div className="px-4 py-2 border-b border-slate-300/50 dark:border-white/10 glass-frosted flex items-center justify-between gap-2 text-xs">
+                  <button
+                    onClick={() => jumpToMessage(threadMeta.pinnedMessage!.id)}
+                    className="flex items-center gap-2 min-w-0 text-left"
+                  >
+                    <Pin size={13} className="text-emerald-500 shrink-0" />
+                    <span className="font-bold shrink-0">{threadMeta.pinnedMessage.senderName}:</span>
+                    <span className="truncate opacity-80">{threadMeta.pinnedMessage.text}</span>
+                  </button>
+                  <button
+                    onClick={() => handlePinMessage(null)}
+                    className="p-1 rounded-full hover:bg-white/10 shrink-0"
+                    title="Unpin"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+
               {livePreviewKind && (
-                <div className="mx-4 mt-3 rounded-2xl overflow-hidden border border-white/20 bg-black relative flex items-center justify-between">
-                  <video ref={liveVideoPreviewRef} muted playsInline autoPlay className="h-28 w-48 object-cover" />
+                <div className="mx-4 mt-3 rounded-2xl overflow-hidden border border-white/20 bg-black relative flex items-center justify-between shrink-0">
+                  <video ref={liveVideoPreviewRef} muted playsInline autoPlay className="h-24 w-44 object-cover" />
                   <div className="flex-1 px-3 flex items-center justify-between text-white">
                     <span className="text-xs font-bold uppercase tracking-wider text-red-400 animate-pulse">
                       Live {livePreviewKind}
@@ -837,151 +1559,445 @@ export default function PadXConnectPage() {
 
               {/* Message Stream */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {messages.map((m) => {
+                {visibleMessages.map((m) => {
                   const isMine = m.senderId === localDevice.deviceId;
+                  const isStarred = (m.starredBy || []).includes(localDevice.deviceId);
+                  const reactionCounts = Object.values(m.reactions || {}).reduce<Record<string, number>>(
+                    (acc, emo) => {
+                      acc[emo] = (acc[emo] || 0) + 1;
+                      return acc;
+                    },
+                    {}
+                  );
+                  const isSeenByOther = (m.seenBy || []).some((id) => id !== localDevice.deviceId);
+
                   return (
                     <div
+                      id={`msg-${m.id}`}
                       key={m.id}
-                      className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
+                      className={`flex flex-col group transition-all rounded-2xl ${
+                        isMine ? "items-end" : "items-start"
+                      } ${highlightedMsgId === m.id ? "ring-2 ring-emerald-400/70 bg-emerald-500/10 p-1" : ""}`}
                     >
-                      <span className="text-[10px] font-mono text-slate-400 px-1 mb-0.5">
-                        {isMine ? "You" : m.senderName} •{" "}
-                        {formatDistanceToNow(new Date(m.createdAt), { addSuffix: true })}
+                      <span className="text-[10px] font-mono text-slate-400 px-1 mb-0.5 flex items-center gap-1.5">
+                        <span>{isMine ? "You" : m.senderName}</span>
+                        <span>• {formatDistanceToNow(new Date(m.createdAt), { addSuffix: true })}</span>
+                        {m.forwarded && <span className="italic opacity-75">Forwarded</span>}
+                        {isStarred && <Star size={10} className="text-amber-400 fill-amber-400" />}
                       </span>
-                      {m.type === "image" && m.mediaUrl ? (
-                        <div className="max-w-xs rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm">
-                          <img src={m.mediaUrl} alt={m.fileName || "Image"} className="max-h-64 w-full object-contain bg-black/20" />
-                        </div>
-                      ) : m.type === "audio" && m.mediaUrl ? (
-                        <div className="max-w-xs rounded-2xl p-2.5 glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm">
-                          <audio src={m.mediaUrl} controls className="h-8 w-56" />
-                        </div>
-                      ) : m.type === "live" ? (
-                        <div
-                          className={`max-w-xs rounded-2xl p-3.5 border shadow-sm space-y-2 ${
-                            isMine
-                              ? "bg-slate-900 text-white dark:bg-white dark:text-black border-transparent"
-                              : "glass-frosted border-slate-300/70 dark:border-white/20"
-                          }`}
-                        >
-                          <p className="text-xs font-bold flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                            {m.fileName || "Live Stream"}
-                          </p>
-                          {!isMine && m.dropCode && (
-                            <button
-                              onClick={() => router.push(`/drop/${m.dropCode}`)}
-                              className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold"
-                            >
-                              Watch Live
-                            </button>
-                          )}
-                        </div>
-                      ) : m.type === "drop" && isImageDropMessage(m) ? (
-                        (() => {
-                          const code = m.dropCode || "";
-                          const crispUrl = code ? downloadedDrops[code] : undefined;
-                          const progress = code ? downloadingDrops[code] : undefined;
-                          const previewSrc = crispUrl || m.thumbUrl;
-                          return (
-                            <div className="relative max-w-xs w-64 rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm bg-black/30">
-                              {previewSrc ? (
-                                <img
-                                  src={previewSrc}
-                                  alt={m.fileName || "Shared image"}
-                                  className={`w-full max-h-64 object-cover transition-all duration-300 ${
-                                    crispUrl ? "blur-0 scale-100" : "blur-lg scale-110 brightness-75"
-                                  }`}
-                                />
-                              ) : (
-                                <div className="h-44 w-full bg-slate-800/70 backdrop-blur-md flex items-center justify-center" />
-                              )}
 
-                              {!crispUrl && (
+                      <div className={`flex items-end gap-1.5 max-w-full ${isMine ? "flex-row-reverse" : "flex-row"}`}>
+                        {/* Bubble */}
+                        <div className="relative max-w-xs sm:max-w-md">
+                          {m.deleted ? (
+                            <div className="rounded-2xl px-3.5 py-2 text-xs italic opacity-65 glass-frosted border border-white/15">
+                              This message was deleted
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              {/* Quoted Reply Header */}
+                              {m.replyTo && (
                                 <button
-                                  onClick={() => downloadDropImageInChat(m)}
-                                  disabled={progress !== undefined}
-                                  className="absolute inset-0 m-auto w-fit h-fit px-4 py-2 rounded-full bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/25 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
+                                  onClick={() => jumpToMessage(m.replyTo!.id)}
+                                  className="w-full text-left px-3 py-1.5 rounded-xl bg-black/20 border-l-2 border-emerald-400 text-[11px] backdrop-blur-sm"
                                 >
-                                  {progress !== undefined ? (
-                                    <>
-                                      <Loader2 size={15} className="animate-spin" />
-                                      <span>{progress > 0 ? `${progress}%` : "Connecting..."}</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Download size={15} />
-                                      <span>{m.fileSize ? formatSize(m.fileSize) : "Download"}</span>
-                                    </>
-                                  )}
+                                  <p className="font-bold text-emerald-400 truncate">{m.replyTo.senderName}</p>
+                                  <p className="truncate opacity-80">{m.replyTo.text}</p>
                                 </button>
                               )}
 
-                              {crispUrl && (
-                                <a
-                                  href={crispUrl}
-                                  download={m.fileName || `image-${code}.png`}
-                                  title="Save image"
-                                  className="absolute bottom-2 right-2 p-2 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white shadow transition"
+                              {m.type === "image" && m.mediaUrl ? (
+                                <div className="rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm relative">
+                                  <img
+                                    src={m.mediaUrl}
+                                    alt={m.fileName || "Image"}
+                                    className="max-h-64 w-full object-contain bg-black/20"
+                                  />
+                                  <a
+                                    href={m.mediaUrl}
+                                    download={m.fileName || "image.jpg"}
+                                    className="absolute bottom-2 right-2 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white"
+                                    title="Save image"
+                                  >
+                                    <Download size={13} />
+                                  </a>
+                                </div>
+                              ) : m.type === "audio" && m.mediaUrl ? (
+                                <div className="rounded-2xl p-2.5 glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm">
+                                  <audio src={m.mediaUrl} controls className="h-8 w-56" />
+                                </div>
+                              ) : m.type === "live" ? (
+                                <div
+                                  className={`rounded-2xl p-3.5 border shadow-sm space-y-2 ${
+                                    isMine ? accentTheme.myBubbleClass : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  }`}
                                 >
-                                  <Download size={14} />
-                                </a>
+                                  <p className="text-xs font-bold flex items-center gap-1.5">
+                                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                                    {m.fileName || "Live Stream"}
+                                  </p>
+                                  {!isMine && m.dropCode && (
+                                    <button
+                                      onClick={() => router.push(`/drop/${m.dropCode}`)}
+                                      className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold"
+                                    >
+                                      Watch Live
+                                    </button>
+                                  )}
+                                </div>
+                              ) : m.type === "poll" && m.pollOptions ? (
+                                <div
+                                  className={`w-64 rounded-2xl p-3.5 border shadow-sm space-y-2.5 ${
+                                    isMine ? accentTheme.myBubbleClass : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  }`}
+                                >
+                                  <p className="text-xs font-extrabold flex items-center gap-1.5">
+                                    <BarChart2 size={14} /> {m.pollQuestion}
+                                  </p>
+                                  <div className="space-y-1.5">
+                                    {(() => {
+                                      const totalVotes = m.pollOptions.reduce((s, o) => s + o.votes.length, 0);
+                                      return m.pollOptions.map((opt, idx) => {
+                                        const voted = opt.votes.includes(localDevice.deviceId);
+                                        const pct = totalVotes ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+                                        return (
+                                          <button
+                                            key={idx}
+                                            onClick={() => handleVotePoll(m, idx)}
+                                            className={`w-full text-left p-2 rounded-xl border text-[11px] relative overflow-hidden transition ${
+                                              voted ? "border-white/60 bg-white/15 font-bold" : "border-white/15 bg-black/15"
+                                            }`}
+                                          >
+                                            <div
+                                              className="absolute inset-y-0 left-0 bg-white/15 transition-all"
+                                              style={{ width: `${pct}%` }}
+                                            />
+                                            <div className="relative flex justify-between gap-2">
+                                              <span className="truncate">{opt.text}</span>
+                                              <span className="font-mono shrink-0">{opt.votes.length} ({pct}%)</span>
+                                            </div>
+                                          </button>
+                                        );
+                                      });
+                                    })()}
+                                  </div>
+                                </div>
+                              ) : m.type === "drop" && isImageDropMessage(m) ? (
+                                (() => {
+                                  const code = m.dropCode || "";
+                                  const crispUrl = code ? downloadedDrops[code] : undefined;
+                                  const progress = code ? downloadingDrops[code] : undefined;
+                                  const previewSrc = crispUrl || m.thumbUrl;
+                                  return (
+                                    <div className="relative w-64 rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm bg-black/30">
+                                      {previewSrc ? (
+                                        <img
+                                          src={previewSrc}
+                                          alt={m.fileName || "Shared image"}
+                                          className={`w-full max-h-64 object-cover transition-all duration-300 ${
+                                            crispUrl ? "blur-0 scale-100" : "blur-lg scale-110 brightness-75"
+                                          }`}
+                                        />
+                                      ) : (
+                                        <div className="h-44 w-full bg-slate-800/70 backdrop-blur-md flex items-center justify-center" />
+                                      )}
+
+                                      {!crispUrl && (
+                                        <button
+                                          onClick={() => downloadDropImageInChat(m)}
+                                          disabled={progress !== undefined}
+                                          className="absolute inset-0 m-auto w-fit h-fit px-4 py-2 rounded-full bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/25 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
+                                        >
+                                          {progress !== undefined ? (
+                                            <>
+                                              <Loader2 size={15} className="animate-spin" />
+                                              <span>{progress > 0 ? `${progress}%` : "Connecting..."}</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Download size={15} />
+                                              <span>{m.fileSize ? formatSize(m.fileSize) : "Download"}</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
+
+                                      {crispUrl && (
+                                        <a
+                                          href={crispUrl}
+                                          download={m.fileName || `image-${code}.png`}
+                                          title="Save image"
+                                          className="absolute bottom-2 right-2 p-2 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white shadow transition"
+                                        >
+                                          <Download size={14} />
+                                        </a>
+                                      )}
+                                    </div>
+                                  );
+                                })()
+                              ) : m.type === "drop" ? (
+                                <div
+                                  className={`rounded-2xl p-3.5 border shadow-sm space-y-2 ${
+                                    isMine ? accentTheme.myBubbleClass : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  }`}
+                                >
+                                  <p className="text-xs font-bold truncate">{m.fileName}</p>
+                                  <p className="text-[10px] font-mono opacity-75">
+                                    {m.fileSize ? formatSize(m.fileSize) : ""} • CODE: {m.dropCode}
+                                  </p>
+                                  {!isMine && m.dropCode && (
+                                    <button
+                                      onClick={() => router.push(`/drop/${m.dropCode}`)}
+                                      className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                                    >
+                                      <Download size={12} /> Download File
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <div
+                                  className={`rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-wrap break-words border shadow-sm ${
+                                    isMine
+                                      ? accentTheme.myBubbleClass
+                                      : "glass-frosted border-slate-300/70 dark:border-white/20"
+                                  }`}
+                                >
+                                  {renderFormattedText(m.text || "")}
+                                  <div className="flex items-center justify-end gap-1 mt-1 opacity-70 text-[9px] font-mono">
+                                    {m.edited && <span>(edited)</span>}
+                                    {isMine && (
+                                      isSeenByOther ? (
+                                        <CheckCheck size={12} className="text-sky-300" />
+                                      ) : (
+                                        <Check size={12} />
+                                      )
+                                    )}
+                                  </div>
+                                </div>
                               )}
                             </div>
-                          );
-                        })()
-                      ) : m.type === "drop" ? (
-                        <div
-                          className={`max-w-xs rounded-2xl p-3.5 border shadow-sm space-y-2 ${
-                            isMine
-                              ? "bg-slate-900 text-white dark:bg-white dark:text-black border-transparent"
-                              : "glass-frosted border-slate-300/70 dark:border-white/20"
-                          }`}
-                        >
-                          <p className="text-xs font-bold truncate">{m.fileName}</p>
-                          <p className="text-[10px] font-mono opacity-75">
-                            {m.fileSize ? formatSize(m.fileSize) : ""} • CODE: {m.dropCode}
-                          </p>
-                          {!isMine && m.dropCode && (
-                            <button
-                              onClick={() => router.push(`/drop/${m.dropCode}`)}
-                              className="w-full py-1.5 px-3 rounded-xl bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                          )}
+
+                          {/* Reactions Bar */}
+                          {Object.keys(reactionCounts).length > 0 && !m.deleted && (
+                            <div className={`flex flex-wrap gap-1 mt-1 ${isMine ? "justify-end" : "justify-start"}`}>
+                              {Object.entries(reactionCounts).map(([emo, count]) => (
+                                <button
+                                  key={emo}
+                                  onClick={() => handleReact(m, emo)}
+                                  className={`px-1.5 py-0.5 rounded-full text-[11px] glass-frosted border ${
+                                    m.reactions?.[localDevice.deviceId] === emo
+                                      ? "border-emerald-400 bg-emerald-500/20"
+                                      : "border-white/15"
+                                  }`}
+                                >
+                                  {emo} {count > 1 ? count : ""}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Quick Reaction Picker */}
+                          {reactingMsgId === m.id && (
+                            <div
+                              className={`absolute -top-10 ${
+                                isMine ? "right-0" : "left-0"
+                              } z-20 flex items-center gap-1 px-2 py-1 rounded-full glass-frosted border border-white/20 shadow-xl`}
                             >
-                              <Download size={12} /> Stream File
-                            </button>
+                              {REACTION_EMOJIS.map((emo) => (
+                                <button
+                                  key={emo}
+                                  onClick={() => handleReact(m, emo)}
+                                  className="hover:scale-125 transition text-sm px-0.5"
+                                >
+                                  {emo}
+                                </button>
+                              ))}
+                            </div>
                           )}
                         </div>
-                      ) : (
-                        <div
-                          className={`max-w-xs sm:max-w-md rounded-2xl px-3.5 py-2.5 text-xs whitespace-pre-wrap break-words relative group ${
-                            isMine
-                              ? "bg-slate-900 text-white dark:bg-white dark:text-black"
-                              : "glass-frosted border border-slate-300/70 dark:border-white/20"
-                          }`}
-                        >
-                          {m.text}
-                          <button
-                            onClick={() => {
-                              navigator.clipboard.writeText(m.text || "");
-                              toast("Copied!", "success");
-                            }}
-                            className="ml-2 inline-flex opacity-60 hover:opacity-100 align-middle"
-                            title="Copy"
-                          >
-                            <Copy size={11} />
-                          </button>
-                        </div>
-                      )}
+
+                        {/* Hover Message Actions */}
+                        {!m.deleted && (
+                          <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 p-1 rounded-xl glass-frosted border border-white/15 shrink-0">
+                            <button
+                              onClick={() => setReactingMsgId(reactingMsgId === m.id ? null : m.id)}
+                              className="p-1 rounded-lg hover:bg-white/10"
+                              title="React"
+                            >
+                              <Smile size={12} />
+                            </button>
+                            <button
+                              onClick={() => setReplyingTo(m)}
+                              className="p-1 rounded-lg hover:bg-white/10"
+                              title="Reply"
+                            >
+                              <Reply size={12} />
+                            </button>
+                            <button
+                              onClick={() => setForwardingMsg(m)}
+                              className="p-1 rounded-lg hover:bg-white/10"
+                              title="Forward"
+                            >
+                              <Forward size={12} />
+                            </button>
+                            <button
+                              onClick={() => handleToggleStar(m)}
+                              className="p-1 rounded-lg hover:bg-white/10"
+                              title={isStarred ? "Unstar" : "Star"}
+                            >
+                              <Star size={12} className={isStarred ? "text-amber-400 fill-amber-400" : ""} />
+                            </button>
+                            <button
+                              onClick={() => handlePinMessage(m)}
+                              className="p-1 rounded-lg hover:bg-white/10"
+                              title="Pin Message"
+                            >
+                              <Pin size={12} />
+                            </button>
+                            {isMine && m.type === "text" && (
+                              <button
+                                onClick={() => {
+                                  setEditingMsg(m);
+                                  setTextInput(m.text || "");
+                                }}
+                                className="p-1 rounded-lg hover:bg-white/10"
+                                title="Edit"
+                              >
+                                <Pencil size={12} />
+                              </button>
+                            )}
+                            {m.type === "text" && (
+                              <button
+                                onClick={() => {
+                                  navigator.clipboard.writeText(m.text || "");
+                                  toast("Copied!", "success");
+                                }}
+                                className="p-1 rounded-lg hover:bg-white/10"
+                                title="Copy"
+                              >
+                                <Copy size={12} />
+                              </button>
+                            )}
+                            <button
+                              onClick={() =>
+                                isMine ? handleDeleteForEveryone(m) : hideMessageLocally(m.id)
+                              }
+                              className="p-1 rounded-lg hover:bg-red-500/20 text-red-400"
+                              title={isMine ? "Delete for everyone" : "Delete for me"}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
                 <div ref={messagesEndRef} />
               </div>
 
+              {/* Reply / Edit Preview Bar */}
+              {(replyingTo || editingMsg) && (
+                <div className="mx-3 mb-1 px-3.5 py-2 rounded-2xl glass-frosted border border-slate-300/60 dark:border-white/15 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 border-l-2 border-emerald-500 pl-2.5">
+                    <p className="font-bold text-emerald-500 text-[11px]">
+                      {editingMsg
+                        ? "Editing message"
+                        : `Replying to ${replyingTo?.senderId === localDevice.deviceId ? "You" : replyingTo?.senderName}`}
+                    </p>
+                    <p className="truncate opacity-75">
+                      {(editingMsg || replyingTo)?.text || (editingMsg || replyingTo)?.fileName || "Media"}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setReplyingTo(null);
+                      setEditingMsg(null);
+                      if (editingMsg) setTextInput("");
+                    }}
+                    className="p-1 rounded-full hover:bg-white/10"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+
+              {/* Emoji & Attachment Popovers */}
+              {showEmojiPicker && (
+                <div className="mx-3 mb-2 p-2.5 rounded-2xl glass-frosted border border-slate-300/70 dark:border-white/20 grid grid-cols-8 gap-1.5 w-fit shadow-xl">
+                  {QUICK_EMOJIS.map((emo) => (
+                    <button
+                      key={emo}
+                      type="button"
+                      onClick={() => setTextInput((prev) => prev + emo)}
+                      className="text-lg hover:scale-125 transition p-1"
+                    >
+                      {emo}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {showAttachMenu && (
+                <div className="mx-3 mb-2 p-2 rounded-2xl glass-frosted border border-slate-300/70 dark:border-white/20 grid grid-cols-2 sm:grid-cols-5 gap-1.5 w-fit shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu(false);
+                      imageInputRef.current?.click();
+                    }}
+                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <ImageIcon size={14} className="text-emerald-500" /> Photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <FileText size={14} className="text-sky-400" /> Document
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu(false);
+                      setPollModalOpen(true);
+                    }}
+                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <BarChart2 size={14} className="text-amber-400" /> Poll
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu(false);
+                      startChatLiveMedia("screen");
+                    }}
+                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Monitor size={14} className="text-indigo-400" /> Screen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu(false);
+                      startChatLiveMedia("camera");
+                    }}
+                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Video size={14} className="text-rose-400" /> Camera
+                  </button>
+                </div>
+              )}
+
               {/* Composer */}
               <form
                 onSubmit={handleSendText}
-                className="p-3 border-t border-slate-300/60 dark:border-white/10 glass-frosted flex items-center gap-2"
+                className="p-3 border-t border-slate-300/60 dark:border-white/10 glass-frosted flex items-center gap-2 shrink-0"
               >
                 <input
                   ref={fileInputRef}
@@ -993,50 +2009,74 @@ export default function PadXConnectPage() {
                     e.target.value = "";
                   }}
                 />
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleSendFileInChat(f);
+                    e.target.value = "";
+                  }}
+                />
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    setShowEmojiPicker((v) => !v);
+                    setShowAttachMenu(false);
+                  }}
                   className="p-2.5 rounded-2xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 shrink-0"
-                  title="Send P2P File"
+                  title="Emoji"
+                >
+                  <Smile size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAttachMenu((v) => !v);
+                    setShowEmojiPicker(false);
+                  }}
+                  className="p-2.5 rounded-2xl glass-clear hover:glass-frosted border border-slate-300/70 dark:border-white/15 shrink-0"
+                  title="Attach"
                 >
                   <Paperclip size={16} />
                 </button>
                 <button
                   type="button"
                   onClick={toggleVoiceNote}
-                  className={`p-2.5 rounded-2xl border shrink-0 transition-all ${
+                  className={`p-2.5 rounded-2xl border shrink-0 transition ${
                     recordingVoice
                       ? "bg-red-500 text-white border-red-500 animate-pulse"
                       : "glass-clear hover:glass-frosted border-slate-300/70 dark:border-white/15"
                   }`}
-                  title={recordingVoice ? "Stop & Send Voice" : "Record Voice Message"}
+                  title={recordingVoice ? "Stop & Send Voice Note" : "Record Voice Note"}
                 >
                   {recordingVoice ? <StopIcon size={16} /> : <Mic size={16} />}
                 </button>
                 <input
                   value={textInput}
-                  onChange={(e) => setTextInput(e.target.value)}
+                  onChange={(e) => {
+                    setTextInput(e.target.value);
+                    notifyTyping();
+                  }}
                   onPaste={(e) => {
-                    const items = e.clipboardData?.items;
-                    if (!items) return;
-                    for (let i = 0; i < items.length; i++) {
-                      if (items[i].type.startsWith("image/")) {
-                        const file = items[i].getAsFile();
-                        if (file) {
-                          e.preventDefault();
-                          sendInlineImage(file);
-                          return;
-                        }
+                    const items = Array.from(e.clipboardData?.items || []);
+                    const imgItem = items.find((it) => it.type.startsWith("image/"));
+                    if (imgItem) {
+                      const file = imgItem.getAsFile();
+                      if (file) {
+                        e.preventDefault();
+                        sendInlineImage(file);
                       }
                     }
                   }}
-                  placeholder="Message, link, or paste image..."
+                  placeholder="Type a message, paste image, or drop file..."
                   className="flex-1 px-4 py-2.5 rounded-2xl glass-clear border border-slate-300/70 dark:border-white/20 text-xs outline-none"
                 />
                 <button
                   type="submit"
-                  disabled={!textInput.trim()}
-                  className="p-2.5 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-black shrink-0 disabled:opacity-40"
+                  className={`p-2.5 rounded-2xl font-bold shrink-0 shadow-sm transition ${accentTheme.accentBadgeClass}`}
                   title="Send"
                 >
                   <Send size={16} />
@@ -1045,7 +2085,83 @@ export default function PadXConnectPage() {
             </>
           )}
         </main>
+
+        {/* Right Contact / Room Info Drawer */}
+        {activeThread && (
+          <ChatInfoDrawer
+            open={infoDrawerOpen}
+            onClose={() => setInfoDrawerOpen(false)}
+            thread={activeThread}
+            isOnline={activeThread.kind === "device" ? onlineMap[activeThread.id] : undefined}
+            localDeviceId={localDevice.deviceId}
+            messages={messages}
+            downloadedDrops={downloadedDrops}
+            isMuted={mutedThreads.includes(activeKey)}
+            isPinned={pinnedThreads.includes(activeKey)}
+            disappearingSeconds={threadMeta.disappearingSeconds || 0}
+            onToggleMute={() => toggleMuteThread(activeKey)}
+            onTogglePin={() => togglePinThread(activeKey)}
+            onChangeDisappearing={async (secs) => {
+              await setDoc(
+                doc(db, "files", getThreadDocKey(activeThread)),
+                { disappearingSeconds: secs },
+                { merge: true }
+              );
+              toast(secs ? `Disappearing messages set to ${secs / 60}m` : "Disappearing messages off", "info");
+            }}
+            onOpenTheme={() => setThemeModalMode("thread")}
+            onClearLocalChat={() => {
+              const allIds = messages.map((m) => m.id);
+              const next = Array.from(new Set([...hiddenMsgIds, ...allIds]));
+              setHiddenMsgIds(next);
+              localStorage.setItem("padx_connect_hidden_msgs", JSON.stringify(next));
+              toast("Chat cleared locally.", "info");
+            }}
+            onRemoveThread={() => {
+              if (activeThread.kind === "device") {
+                setPairedDevices(removePairedDevice(activeThread.id));
+              } else {
+                const next = rooms.filter((r) => r !== activeThread.id);
+                setRooms(next);
+                localStorage.setItem("padx_connect_rooms", JSON.stringify(next));
+              }
+              setActiveThread(null);
+              setInfoDrawerOpen(false);
+            }}
+            onJumpToMessage={(id) => {
+              jumpToMessage(id);
+            }}
+            onOpenDrop={(code) => router.push(`/drop/${code}`)}
+          />
+        )}
       </div>
+
+      {/* Modals */}
+      <ConnectThemeModal
+        open={themeModalMode !== null}
+        mode={themeModalMode || "global"}
+        threadName={activeThread?.name}
+        globalConfig={globalBg}
+        threadConfig={activeThreadTheme}
+        onClose={() => setThemeModalMode(null)}
+        onChangeGlobal={updateGlobalBg}
+        onChangeThread={(next) => activeKey && updateThreadTheme(activeKey, next)}
+        onResetThread={() => activeKey && resetThreadTheme(activeKey)}
+      />
+
+      <PollModal
+        open={pollModalOpen}
+        onClose={() => setPollModalOpen(false)}
+        onSubmit={handleSendPoll}
+      />
+
+      <ForwardModal
+        open={forwardingMsg !== null}
+        devices={pairedDevices}
+        rooms={rooms}
+        onClose={() => setForwardingMsg(null)}
+        onSelectTarget={handleForwardToTarget}
+      />
     </div>
   );
 }
