@@ -13,7 +13,7 @@ import {
   where,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { Lock, Shield, Unlock, Trash, Clock, ExternalLink, Settings, Home, Search, FileText, EyeOff, Flame, Link as LinkIcon, RefreshCw, Ghost, Database, Archive, File as FileIcon, Image as ImageIcon, Download, Activity, AlertTriangle, Check, Folder, MoreVertical, ArrowLeft, Plus, Pencil, Radio } from "lucide-react";
+import { Lock, Shield, Unlock, Trash, Clock, ExternalLink, Settings, Home, Search, FileText, Eye, EyeOff, Flame, Link as LinkIcon, RefreshCw, Ghost, Database, Archive, File as FileIcon, Image as ImageIcon, Download, Activity, AlertTriangle, Check, Folder, MoreVertical, ArrowLeft, Plus, Pencil, Radio, Copy, X } from "lucide-react";
 import { usePrompt } from "@/hooks/usePrompt";
 import { ToastProvider, useToast } from "@/hooks/useToast";
 import dynamic from "next/dynamic";
@@ -102,6 +102,7 @@ export default function AdminPage() {
   const [isDark, setIsDark] = useState(true);
   const [adminTab, setAdminTab] = useState<"landing" | "dashboard" | "pads" | "snapshots" | "p2p">("landing");
   const [selectedAdminPad, setSelectedAdminPad] = useState<PadData | null>(null);
+  const [previewPad, setPreviewPad] = useState<{ name: string; content: string; loading: boolean } | null>(null);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [selectedPads, setSelectedPads] = useState<string[]>([]);
   const [filterMode, setFilterMode] = useState<"all" | "locked" | "ghost" | "shadow" | "burn" | "online">("all");
@@ -308,7 +309,7 @@ export default function AdminPage() {
 
   const onlinePadsCount = pads.filter(p => !p.isTrashed && isPadOnline(p)).length;
 
-  const totalPads = pads.filter(p => !p.isTrashed && !p.ghostMode && !p.shadowMode).length;
+  const totalPads = pads.filter(p => !p.isTrashed).length;
   const lockedPads = pads.filter(p => !p.isTrashed && p.locked).length;
   const selfDeletePads = pads.filter(p => !p.isTrashed && p.selfDelete).length;
   const ghostPadsCount = pads.filter(p => !p.isTrashed && p.ghostMode).length;
@@ -321,17 +322,40 @@ export default function AdminPage() {
     router.push(`/${padName}`);
   };
 
+  const openPadPreview = async (padName: string) => {
+    setPreviewPad({ name: padName, content: "", loading: true });
+    try {
+      const snap = await getDoc(doc(db, "notes", padName));
+      const text = snap.exists() ? String(snap.data()?.content || "") : "";
+      setPreviewPad({ name: padName, content: text, loading: false });
+    } catch {
+      setPreviewPad({ name: padName, content: "Unable to load pad content.", loading: false });
+    }
+  };
+
   const deleteGlobalFile = async (file: any) => {
     const confirmed = await confirm({ title: "Delete File", message: `Delete ${file.fileName} permanently?` });
     if (!confirmed) return;
     
+    if (file.storageUrl && file.storageProvider) {
+      fetch("/api/storage/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: file.storageProvider, url: file.storageUrl, key: file.storageKey }),
+      }).catch(() => {});
+    }
     if (file.chunkCount) {
       for (let i = 0; i < file.chunkCount; i++) {
-        await deleteDoc(doc(db, "files", file.fileId, "chunks", i.toString()));
+        await deleteDoc(doc(db, "files", file.fileId, "chunks", i.toString())).catch(() => {});
       }
     }
     await deleteDoc(doc(db, "files", file.fileId));
-    setAllFiles(prev => prev.filter(f => f.fileId !== file.fileId));
+    setAllFiles(prev => {
+      const next = prev.filter(f => f.fileId !== file.fileId);
+      const su = next.reduce((acc, f) => acc + Number(f.fileSize || 0), 0);
+      setFileStats(s => ({ ...s, totalFiles: next.length, storageUsed: su }));
+      return next;
+    });
     toast("File deleted permanently", "success");
   };
 
@@ -409,8 +433,13 @@ export default function AdminPage() {
         await deleteDoc(fileDoc.ref);
       }
 
-      await deleteDoc(doc(db, "notes", padName));
-      await deleteDoc(doc(db, "padSettings", padName));
+      const snapsSnap = await getDocs(collection(db, "padVersions", padName, "snapshots")).catch(() => null);
+      if (snapsSnap) {
+        await Promise.all(snapsSnap.docs.map((s) => deleteDoc(s.ref).catch(() => {})));
+      }
+      await deleteDoc(doc(db, "notes", padName)).catch(() => {});
+      await deleteDoc(doc(db, "padSettings", padName)).catch(() => {});
+      setAllFiles(prev => prev.filter(f => f.padId !== padName));
       setPads(prev => prev.filter(p => p.name !== padName));
     } else {
       if (!skipConfirm) {
@@ -585,8 +614,8 @@ export default function AdminPage() {
     }
   };
 
-  const totalFilesCount = fileStats.totalFiles;
-  const totalPadsCount = pads.length;
+  const totalFilesCount = allFiles.length;
+  const totalPadsCount = pads.filter(p => !p.isTrashed).length;
   const lockedPadsCount = pads.filter(p => p.locked).length;
   const readOnlyPadsCount = pads.filter(p => p.readOnly).length;
   const expiringPadsCount = pads.filter(p => p.selfDelete && p.deleteAt && new Date(p.deleteAt).getTime() > Date.now()).length;
@@ -1325,6 +1354,7 @@ export default function AdminPage() {
                   <div className="mt-auto pt-4 border-t border-slate-900/10 dark:border-white/10 flex flex-wrap gap-2">
                     {!pad.isTrashed ? (
                       <>
+                        <button onClick={() => openPadPreview(pad.name)} className="p-2 rounded-xl bg-indigo-500/15 text-indigo-500 hover:bg-indigo-500/25 transition-colors border border-indigo-500/20" title="Quick View Content"><Eye size={18} /></button>
                         <button onClick={() => setSelectedAdminPad(pad)} className="p-2 rounded-xl bg-purple-500/15 text-purple-500 hover:bg-purple-500/25 transition-colors border border-purple-500/20" title="Admin Details"><MoreVertical size={18} /></button>
                         <button onClick={() => router.push(`/admin/edit/${pad.name}`)} className="p-2 rounded-xl bg-sky-500/15 text-sky-500 hover:bg-sky-500/25 transition-colors border border-sky-500/20" title="Edit Pad Content"><Pencil size={18} /></button>
                         <button onClick={() => managePad(pad.name)} className="p-2 rounded-xl bg-slate-900/5 dark:bg-white/10 hover:opacity-80 transition-colors border border-slate-900/10 dark:border-white/10" title="Open Pad"><ExternalLink size={18} /></button>
@@ -1361,6 +1391,58 @@ export default function AdminPage() {
             toast("Pad restored to previous snapshot", "success");
           }} 
         />
+      )}
+      {previewPad && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewPad(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl rounded-3xl bg-white/92 dark:bg-zinc-900/92 backdrop-blur-2xl border border-slate-900/12 dark:border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+          >
+            <div className="px-5 py-4 border-b border-slate-900/10 dark:border-white/10 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold truncate">#{previewPad.name}</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">Direct Admin Pad Preview</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(previewPad.content);
+                    toast("Copied pad content!", "success");
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900/5 dark:bg-white/10 text-xs font-bold flex items-center gap-1"
+                >
+                  <Copy size={13} /> Copy
+                </button>
+                <button
+                  onClick={() => router.push(`/admin/edit/${previewPad.name}`)}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-bold flex items-center gap-1"
+                >
+                  <Pencil size={13} /> Edit
+                </button>
+                <button
+                  onClick={() => setPreviewPad(null)}
+                  className="p-1.5 rounded-full bg-slate-900/5 dark:bg-white/10"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+            <div className="p-5 overflow-y-auto flex-1">
+              {previewPad.loading ? (
+                <p className="text-sm text-slate-500 animate-pulse">Loading pad content...</p>
+              ) : previewPad.content ? (
+                <pre className="text-sm font-mono whitespace-pre-wrap break-words leading-relaxed">
+                  {previewPad.content}
+                </pre>
+              ) : (
+                <p className="text-sm italic text-slate-500">This pad currently has no text content (it may contain files only).</p>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
     </ErrorBoundary>
