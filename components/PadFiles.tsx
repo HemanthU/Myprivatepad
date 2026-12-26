@@ -2760,6 +2760,7 @@ export default function PadFiles({
               qrValue={beamSession.url}
               qrSize={220}
               scanInstruction="POINT CAMERA TO RECEIVE"
+              showLoaderOverlay={beamSession.status === "streaming" && beamSession.progress < 100}
               progress={{
                 percent: beamSession.progress,
                 label:

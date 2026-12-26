@@ -2,6 +2,7 @@
 
 import React from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { CyclingDropLoader } from "./UiverseLoaders";
 
 interface ThermalReceiptProps {
   title: string;
@@ -16,6 +17,7 @@ interface ThermalReceiptProps {
     percent: number;
     label: string;
   };
+  showLoaderOverlay?: boolean;
   printKey?: number;
 }
 
@@ -30,6 +32,7 @@ const ThermalReceipt = React.memo(function ThermalReceipt({
   qrSize = 230,
   scanInstruction = "POINT CAMERA TO OPEN",
   progress,
+  showLoaderOverlay = false,
   printKey = 0,
 }: ThermalReceiptProps) {
   return (
@@ -40,7 +43,7 @@ const ThermalReceipt = React.memo(function ThermalReceipt({
       {/* Full-Width White Thermal Receipt */}
       <div
         key={printKey}
-        className="animate-receipt-print w-full bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-sm receipt-sawtooth shadow-[0_25px_50px_rgba(0,0,0,0.55)] border-x border-t border-slate-200/90 pt-6 pb-9 px-6 sm:px-8 flex flex-col items-center relative z-10 font-mono"
+        className="animate-receipt-print w-full bg-gradient-to-b from-[#ffffff] via-[#fafafa] to-[#f4f4f5] text-slate-900 rounded-t-sm receipt-sawtooth shadow-[0_25px_50px_rgba(0,0,0,0.55)] border-x border-t border-slate-200/90 pt-6 pb-12 px-6 sm:px-8 flex flex-col items-center relative z-10 font-mono"
       >
         {/* Receipt Header */}
         <div className="w-full text-center space-y-1 border-b border-dashed border-slate-300 pb-3">
@@ -59,8 +62,8 @@ const ThermalReceipt = React.memo(function ThermalReceipt({
           </div>
         )}
 
-        {/* Maxed QR Code Container */}
-        <div className="p-4 bg-white rounded-2xl border border-slate-200/90 shadow-inner my-4 flex items-center justify-center">
+        {/* Maxed QR Code Container + Alternating Uiverse Loader Overlay on Top of QR When Transferring */}
+        <div className="relative p-4 bg-white rounded-2xl border border-slate-200/90 shadow-inner my-4 flex items-center justify-center">
           <QRCodeSVG
             value={qrValue}
             size={qrSize}
@@ -69,6 +72,11 @@ const ThermalReceipt = React.memo(function ThermalReceipt({
             level="Q"
             includeMargin={false}
           />
+          {showLoaderOverlay && (
+            <div className="absolute inset-0 rounded-2xl bg-white/85 backdrop-blur-sm flex flex-col items-center justify-center p-3">
+              <CyclingDropLoader />
+            </div>
+          )}
         </div>
 
         {/* Optional Live Progress (for P2P Drop) */}

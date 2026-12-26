@@ -473,7 +473,7 @@ export default function DropHubPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-4 sm:p-6 font-sans relative overflow-y-auto">
+    <div className="min-h-screen bg-background text-foreground flex flex-col items-center py-6 px-4 sm:px-6 font-sans relative overflow-y-auto">
       <div className={`w-full max-w-md sm:max-w-lg flex items-center ${canReturn ? "justify-between" : "justify-end"} mb-4 pt-2 z-10`}>
         {canReturn && (
           <button
@@ -616,6 +616,7 @@ export default function DropHubPage() {
               qrValue={dropSession.url}
               qrSize={220}
               scanInstruction="POINT CAMERA TO RECEIVE"
+              showLoaderOverlay={dropSession.status === "streaming" && dropSession.progress < 100 && !liveMediaKind}
               progress={{
                 percent: dropSession.progress,
                 label:

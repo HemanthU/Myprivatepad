@@ -584,6 +584,384 @@ html.has-wallpaper:not(.dark):not([data-theme="dark"]):not([data-theme="amoled"]
   animation: skeletonShimmer 1.4s ease-in-out infinite;
 }
 
+/*
+ * From Uiverse.io by Nawsome - https://uiverse.io/Nawsome/spicy-wolverine-85
+ * MIT License, Copyright (c) Nawsome
+ */
+.uiverse-bars-loader {
+  position: relative;
+  width: 75px;
+  height: 100px;
+}
+
+.uiverse-bars-bar {
+  position: absolute;
+  bottom: 0;
+  width: 10px;
+  height: 50%;
+  background: #0f172a;
+  transform-origin: center bottom;
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.2);
+}
+
+.uiverse-bars-bar:nth-child(1) {
+  left: 0px;
+  transform: scale(1, 0.2);
+  animation: uiverseBarUp1 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(2) {
+  left: 15px;
+  transform: scale(1, 0.4);
+  animation: uiverseBarUp2 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(3) {
+  left: 30px;
+  transform: scale(1, 0.6);
+  animation: uiverseBarUp3 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(4) {
+  left: 45px;
+  transform: scale(1, 0.8);
+  animation: uiverseBarUp4 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(5) {
+  left: 60px;
+  transform: scale(1, 1);
+  animation: uiverseBarUp5 4s infinite;
+}
+
+.uiverse-bars-ball {
+  position: absolute;
+  bottom: 10px;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  background: rgb(44, 143, 255);
+  border-radius: 50%;
+  animation: uiverseBall624 4s infinite;
+}
+
+@keyframes uiverseBall624 {
+  0% { transform: translate(0, 0); }
+  5% { transform: translate(8px, -14px); }
+  10% { transform: translate(15px, -10px); }
+  17% { transform: translate(23px, -24px); }
+  20% { transform: translate(30px, -20px); }
+  27% { transform: translate(38px, -34px); }
+  30% { transform: translate(45px, -30px); }
+  37% { transform: translate(53px, -44px); }
+  40% { transform: translate(60px, -40px); }
+  50% { transform: translate(60px, 0); }
+  57% { transform: translate(53px, -14px); }
+  60% { transform: translate(45px, -10px); }
+  67% { transform: translate(37px, -24px); }
+  70% { transform: translate(30px, -20px); }
+  77% { transform: translate(22px, -34px); }
+  80% { transform: translate(15px, -30px); }
+  87% { transform: translate(7px, -44px); }
+  90% { transform: translate(0, -40px); }
+  100% { transform: translate(0, 0); }
+}
+
+@keyframes uiverseBarUp1 {
+  0%, 40% { transform: scale(1, 0.2); }
+  50%, 90% { transform: scale(1, 1); }
+  100% { transform: scale(1, 0.2); }
+}
+
+@keyframes uiverseBarUp2 {
+  0%, 40% { transform: scale(1, 0.4); }
+  50%, 90% { transform: scale(1, 0.8); }
+  100% { transform: scale(1, 0.4); }
+}
+
+@keyframes uiverseBarUp3 {
+  0%, 100% { transform: scale(1, 0.6); }
+}
+
+@keyframes uiverseBarUp4 {
+  0%, 40% { transform: scale(1, 0.8); }
+  50%, 90% { transform: scale(1, 0.4); }
+  100% { transform: scale(1, 0.8); }
+}
+
+@keyframes uiverseBarUp5 {
+  0%, 40% { transform: scale(1, 1); }
+  50%, 90% { transform: scale(1, 0.2); }
+  100% { transform: scale(1, 1); }
+}
+
+/*
+ * From Uiverse.io by Nawsome - https://uiverse.io/Nawsome/wet-mayfly-23
+ * MIT License, Copyright (c) Nawsome
+ */
+.uiverse-hamster-wheel {
+  --dur: 1s;
+  position: relative;
+  width: 12em;
+  height: 12em;
+  font-size: 14px;
+}
+
+.uiverse-hamster-ring,
+.uiverse-hamster,
+.uiverse-hamster div,
+.uiverse-hamster-spoke {
+  position: absolute;
+}
+
+.uiverse-hamster-ring,
+.uiverse-hamster-spoke {
+  border-radius: 50%;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.uiverse-hamster-ring {
+  background: radial-gradient(100% 100% at center, hsla(0,0%,60%,0) 47.8%, hsl(0,0%,60%) 48%);
+  z-index: 2;
+}
+
+.uiverse-hamster {
+  animation: uiverseHamster var(--dur) ease-in-out infinite;
+  top: 50%;
+  left: calc(50% - 3.5em);
+  width: 7em;
+  height: 3.75em;
+  transform: rotate(4deg) translate(-0.8em, 1.85em);
+  transform-origin: 50% 0;
+  z-index: 1;
+}
+
+.uiverse-hamster-head {
+  animation: uiverseHamsterHead var(--dur) ease-in-out infinite;
+  background: hsl(30, 90%, 55%);
+  border-radius: 70% 30% 0 100% / 40% 25% 25% 60%;
+  box-shadow: 0 -0.25em 0 hsl(30,90%,80%) inset, 0.75em -1.55em 0 hsl(30,90%,90%) inset;
+  top: 0;
+  left: -2em;
+  width: 2.75em;
+  height: 2.5em;
+  transform-origin: 100% 50%;
+}
+
+.uiverse-hamster-ear {
+  animation: uiverseHamsterEar var(--dur) ease-in-out infinite;
+  background: hsl(0, 90%, 85%);
+  border-radius: 50%;
+  box-shadow: -0.25em 0 hsl(30,90%,55%) inset;
+  top: -0.25em;
+  right: -0.25em;
+  width: 0.75em;
+  height: 0.75em;
+  transform-origin: 50% 75%;
+}
+
+.uiverse-hamster-eye {
+  animation: uiverseHamsterEye var(--dur) linear infinite;
+  background-color: #000;
+  border-radius: 50%;
+  top: 0.375em;
+  left: 1.25em;
+  width: 0.5em;
+  height: 0.5em;
+}
+
+.uiverse-hamster-nose {
+  background: hsl(0, 90%, 75%);
+  border-radius: 35% 65% 85% 15% / 70% 50% 50% 30%;
+  top: 0.75em;
+  left: 0;
+  width: 0.2em;
+  height: 0.25em;
+}
+
+.uiverse-hamster-body {
+  animation: uiverseHamsterBody var(--dur) ease-in-out infinite;
+  background: hsl(30, 90%, 90%);
+  border-radius: 50% 30% 50% 30% / 15% 60% 40% 40%;
+  box-shadow: 0.1em 0.75em 0 hsl(30,90%,55%) inset, 0.15em -0.5em 0 hsl(30,90%,80%) inset;
+  top: 0.25em;
+  left: 2em;
+  width: 4.5em;
+  height: 3em;
+  transform-origin: 17% 50%;
+  transform-style: preserve-3d;
+}
+
+.uiverse-hamster-limb--fr,
+.uiverse-hamster-limb--fl {
+  clip-path: polygon(0 0, 100% 0, 70% 80%, 60% 100%, 0% 100%, 40% 80%);
+  top: 2em;
+  left: 0.5em;
+  width: 1em;
+  height: 1.5em;
+  transform-origin: 50% 0;
+}
+
+.uiverse-hamster-limb--fr {
+  animation: uiverseHamsterFRLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,80%) 80%, hsl(0,90%,75%) 80%);
+  transform: rotate(15deg) translateZ(-1px);
+}
+
+.uiverse-hamster-limb--fl {
+  animation: uiverseHamsterFLLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,90%) 80%, hsl(0,90%,85%) 80%);
+  transform: rotate(15deg);
+}
+
+.uiverse-hamster-limb--br,
+.uiverse-hamster-limb--bl {
+  border-radius: 0.75em 0.75em 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 30%, 70% 90%, 70% 100%, 30% 100%, 40% 90%, 0% 30%);
+  top: 1em;
+  left: 2.8em;
+  width: 1.5em;
+  height: 2.5em;
+  transform-origin: 50% 30%;
+}
+
+.uiverse-hamster-limb--br {
+  animation: uiverseHamsterBRLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,80%) 90%, hsl(0,90%,75%) 90%);
+  transform: rotate(-25deg) translateZ(-1px);
+}
+
+.uiverse-hamster-limb--bl {
+  animation: uiverseHamsterBLLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,90%) 90%, hsl(0,90%,85%) 90%);
+  transform: rotate(-25deg);
+}
+
+.uiverse-hamster-tail {
+  animation: uiverseHamsterTail var(--dur) linear infinite;
+  background: hsl(0, 90%, 85%);
+  border-radius: 0.25em 50% 50% 0.25em;
+  box-shadow: 0 -0.2em 0 hsl(0,90%,75%) inset;
+  top: 1.5em;
+  right: -0.5em;
+  width: 1em;
+  height: 0.5em;
+  transform: rotate(30deg) translateZ(-1px);
+  transform-origin: 0.25em 0.25em;
+}
+
+.uiverse-hamster-spoke {
+  animation: uiverseSpoke var(--dur) linear infinite;
+  background: radial-gradient(100% 100% at center, hsl(0,0%,60%) 4.8%, hsla(0,0%,60%,0) 5%),
+    linear-gradient(hsla(0,0%,55%,0) 46.9%, hsl(0,0%,65%) 47% 52.9%, hsla(0,0%,65%,0) 53%) 50% 50% / 99% 99% no-repeat;
+}
+
+@keyframes uiverseHamster {
+  from, to { transform: rotate(4deg) translate(-0.8em, 1.85em); }
+  50% { transform: rotate(0) translate(-0.8em, 1.85em); }
+}
+
+@keyframes uiverseHamsterHead {
+  from, 25%, 50%, 75%, to { transform: rotate(0); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(8deg); }
+}
+
+@keyframes uiverseHamsterEye {
+  from, 90%, to { transform: scaleY(1); }
+  95% { transform: scaleY(0); }
+}
+
+@keyframes uiverseHamsterEar {
+  from, 25%, 50%, 75%, to { transform: rotate(0); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(12deg); }
+}
+
+@keyframes uiverseHamsterBody {
+  from, 25%, 50%, 75%, to { transform: rotate(0); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-2deg); }
+}
+
+@keyframes uiverseHamsterFRLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(50deg) translateZ(-1px); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-30deg) translateZ(-1px); }
+}
+
+@keyframes uiverseHamsterFLLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(-30deg); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(50deg); }
+}
+
+@keyframes uiverseHamsterBRLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(-60deg) translateZ(-1px); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(20deg) translateZ(-1px); }
+}
+
+@keyframes uiverseHamsterBLLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(20deg); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-60deg); }
+}
+
+@keyframes uiverseHamsterTail {
+  from, 25%, 50%, 75%, to { transform: rotate(30deg) translateZ(-1px); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(10deg) translateZ(-1px); }
+}
+
+@keyframes uiverseSpoke {
+  from { transform: rotate(0); }
+  to { transform: rotate(-1turn); }
+}
+
+/*
+ * From Uiverse.io by Shoh2008 - https://uiverse.io/Shoh2008/cold-walrus-85
+ * MIT License, Copyright (c) Shoh2008 (c0der)
+ */
+.uiverse-rock-loader {
+  position: relative;
+  font-size: 16px;
+  width: 5.5em;
+  height: 5.5em;
+}
+
+.uiverse-rock-loader:before {
+  content: '';
+  position: absolute;
+  transform: translate(-50%, -50%) rotate(45deg);
+  height: 100%;
+  width: 4px;
+  background: #0f172a;
+  left: 50%;
+  top: 50%;
+}
+
+.uiverse-rock-loader:after {
+  content: '';
+  position: absolute;
+  left: 0.2em;
+  bottom: 0.18em;
+  width: 1em;
+  height: 1em;
+  background-color: orange;
+  border-radius: 15%;
+  animation: uiverseRollingRock 2.5s cubic-bezier(.79, 0, .47, .97) infinite;
+}
+
+@keyframes uiverseRollingRock {
+  0% { transform: translate(0, -1em) rotate(-45deg); }
+  5% { transform: translate(0, -1em) rotate(-50deg); }
+  20% { transform: translate(1em, -2em) rotate(47deg); }
+  25% { transform: translate(1em, -2em) rotate(45deg); }
+  30% { transform: translate(1em, -2em) rotate(40deg); }
+  45% { transform: translate(2em, -3em) rotate(137deg); }
+  50% { transform: translate(2em, -3em) rotate(135deg); }
+  55% { transform: translate(2em, -3em) rotate(130deg); }
+  70% { transform: translate(3em, -4em) rotate(217deg); }
+  75% { transform: translate(3em, -4em) rotate(220deg); }
+  100% { transform: translate(0, -1em) rotate(-225deg); }
+}
+
 html.dark .skeleton-shimmer,
 html[data-theme="dark"] .skeleton-shimmer,
 html[data-theme="amoled"] .skeleton-shimmer {
@@ -595,4 +973,382 @@ html[data-theme="amoled"] .skeleton-shimmer {
   );
   background-size: 200% 100%;
   animation: skeletonShimmer 1.4s ease-in-out infinite;
+}
+
+/*
+ * From Uiverse.io by Nawsome - https://uiverse.io/Nawsome/spicy-wolverine-85
+ * MIT License, Copyright (c) Nawsome
+ */
+.uiverse-bars-loader {
+  position: relative;
+  width: 75px;
+  height: 100px;
+}
+
+.uiverse-bars-bar {
+  position: absolute;
+  bottom: 0;
+  width: 10px;
+  height: 50%;
+  background: #0f172a;
+  transform-origin: center bottom;
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.2);
+}
+
+.uiverse-bars-bar:nth-child(1) {
+  left: 0px;
+  transform: scale(1, 0.2);
+  animation: uiverseBarUp1 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(2) {
+  left: 15px;
+  transform: scale(1, 0.4);
+  animation: uiverseBarUp2 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(3) {
+  left: 30px;
+  transform: scale(1, 0.6);
+  animation: uiverseBarUp3 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(4) {
+  left: 45px;
+  transform: scale(1, 0.8);
+  animation: uiverseBarUp4 4s infinite;
+}
+
+.uiverse-bars-bar:nth-child(5) {
+  left: 60px;
+  transform: scale(1, 1);
+  animation: uiverseBarUp5 4s infinite;
+}
+
+.uiverse-bars-ball {
+  position: absolute;
+  bottom: 10px;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  background: rgb(44, 143, 255);
+  border-radius: 50%;
+  animation: uiverseBall624 4s infinite;
+}
+
+@keyframes uiverseBall624 {
+  0% { transform: translate(0, 0); }
+  5% { transform: translate(8px, -14px); }
+  10% { transform: translate(15px, -10px); }
+  17% { transform: translate(23px, -24px); }
+  20% { transform: translate(30px, -20px); }
+  27% { transform: translate(38px, -34px); }
+  30% { transform: translate(45px, -30px); }
+  37% { transform: translate(53px, -44px); }
+  40% { transform: translate(60px, -40px); }
+  50% { transform: translate(60px, 0); }
+  57% { transform: translate(53px, -14px); }
+  60% { transform: translate(45px, -10px); }
+  67% { transform: translate(37px, -24px); }
+  70% { transform: translate(30px, -20px); }
+  77% { transform: translate(22px, -34px); }
+  80% { transform: translate(15px, -30px); }
+  87% { transform: translate(7px, -44px); }
+  90% { transform: translate(0, -40px); }
+  100% { transform: translate(0, 0); }
+}
+
+@keyframes uiverseBarUp1 {
+  0%, 40% { transform: scale(1, 0.2); }
+  50%, 90% { transform: scale(1, 1); }
+  100% { transform: scale(1, 0.2); }
+}
+
+@keyframes uiverseBarUp2 {
+  0%, 40% { transform: scale(1, 0.4); }
+  50%, 90% { transform: scale(1, 0.8); }
+  100% { transform: scale(1, 0.4); }
+}
+
+@keyframes uiverseBarUp3 {
+  0%, 100% { transform: scale(1, 0.6); }
+}
+
+@keyframes uiverseBarUp4 {
+  0%, 40% { transform: scale(1, 0.8); }
+  50%, 90% { transform: scale(1, 0.4); }
+  100% { transform: scale(1, 0.8); }
+}
+
+@keyframes uiverseBarUp5 {
+  0%, 40% { transform: scale(1, 1); }
+  50%, 90% { transform: scale(1, 0.2); }
+  100% { transform: scale(1, 1); }
+}
+
+/*
+ * From Uiverse.io by Nawsome - https://uiverse.io/Nawsome/wet-mayfly-23
+ * MIT License, Copyright (c) Nawsome
+ */
+.uiverse-hamster-wheel {
+  --dur: 1s;
+  position: relative;
+  width: 12em;
+  height: 12em;
+  font-size: 14px;
+}
+
+.uiverse-hamster-ring,
+.uiverse-hamster,
+.uiverse-hamster div,
+.uiverse-hamster-spoke {
+  position: absolute;
+}
+
+.uiverse-hamster-ring,
+.uiverse-hamster-spoke {
+  border-radius: 50%;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.uiverse-hamster-ring {
+  background: radial-gradient(100% 100% at center, hsla(0,0%,60%,0) 47.8%, hsl(0,0%,60%) 48%);
+  z-index: 2;
+}
+
+.uiverse-hamster {
+  animation: uiverseHamster var(--dur) ease-in-out infinite;
+  top: 50%;
+  left: calc(50% - 3.5em);
+  width: 7em;
+  height: 3.75em;
+  transform: rotate(4deg) translate(-0.8em, 1.85em);
+  transform-origin: 50% 0;
+  z-index: 1;
+}
+
+.uiverse-hamster-head {
+  animation: uiverseHamsterHead var(--dur) ease-in-out infinite;
+  background: hsl(30, 90%, 55%);
+  border-radius: 70% 30% 0 100% / 40% 25% 25% 60%;
+  box-shadow: 0 -0.25em 0 hsl(30,90%,80%) inset, 0.75em -1.55em 0 hsl(30,90%,90%) inset;
+  top: 0;
+  left: -2em;
+  width: 2.75em;
+  height: 2.5em;
+  transform-origin: 100% 50%;
+}
+
+.uiverse-hamster-ear {
+  animation: uiverseHamsterEar var(--dur) ease-in-out infinite;
+  background: hsl(0, 90%, 85%);
+  border-radius: 50%;
+  box-shadow: -0.25em 0 hsl(30,90%,55%) inset;
+  top: -0.25em;
+  right: -0.25em;
+  width: 0.75em;
+  height: 0.75em;
+  transform-origin: 50% 75%;
+}
+
+.uiverse-hamster-eye {
+  animation: uiverseHamsterEye var(--dur) linear infinite;
+  background-color: #000;
+  border-radius: 50%;
+  top: 0.375em;
+  left: 1.25em;
+  width: 0.5em;
+  height: 0.5em;
+}
+
+.uiverse-hamster-nose {
+  background: hsl(0, 90%, 75%);
+  border-radius: 35% 65% 85% 15% / 70% 50% 50% 30%;
+  top: 0.75em;
+  left: 0;
+  width: 0.2em;
+  height: 0.25em;
+}
+
+.uiverse-hamster-body {
+  animation: uiverseHamsterBody var(--dur) ease-in-out infinite;
+  background: hsl(30, 90%, 90%);
+  border-radius: 50% 30% 50% 30% / 15% 60% 40% 40%;
+  box-shadow: 0.1em 0.75em 0 hsl(30,90%,55%) inset, 0.15em -0.5em 0 hsl(30,90%,80%) inset;
+  top: 0.25em;
+  left: 2em;
+  width: 4.5em;
+  height: 3em;
+  transform-origin: 17% 50%;
+  transform-style: preserve-3d;
+}
+
+.uiverse-hamster-limb--fr,
+.uiverse-hamster-limb--fl {
+  clip-path: polygon(0 0, 100% 0, 70% 80%, 60% 100%, 0% 100%, 40% 80%);
+  top: 2em;
+  left: 0.5em;
+  width: 1em;
+  height: 1.5em;
+  transform-origin: 50% 0;
+}
+
+.uiverse-hamster-limb--fr {
+  animation: uiverseHamsterFRLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,80%) 80%, hsl(0,90%,75%) 80%);
+  transform: rotate(15deg) translateZ(-1px);
+}
+
+.uiverse-hamster-limb--fl {
+  animation: uiverseHamsterFLLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,90%) 80%, hsl(0,90%,85%) 80%);
+  transform: rotate(15deg);
+}
+
+.uiverse-hamster-limb--br,
+.uiverse-hamster-limb--bl {
+  border-radius: 0.75em 0.75em 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 30%, 70% 90%, 70% 100%, 30% 100%, 40% 90%, 0% 30%);
+  top: 1em;
+  left: 2.8em;
+  width: 1.5em;
+  height: 2.5em;
+  transform-origin: 50% 30%;
+}
+
+.uiverse-hamster-limb--br {
+  animation: uiverseHamsterBRLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,80%) 90%, hsl(0,90%,75%) 90%);
+  transform: rotate(-25deg) translateZ(-1px);
+}
+
+.uiverse-hamster-limb--bl {
+  animation: uiverseHamsterBLLimb var(--dur) linear infinite;
+  background: linear-gradient(hsl(30,90%,90%) 90%, hsl(0,90%,85%) 90%);
+  transform: rotate(-25deg);
+}
+
+.uiverse-hamster-tail {
+  animation: uiverseHamsterTail var(--dur) linear infinite;
+  background: hsl(0, 90%, 85%);
+  border-radius: 0.25em 50% 50% 0.25em;
+  box-shadow: 0 -0.2em 0 hsl(0,90%,75%) inset;
+  top: 1.5em;
+  right: -0.5em;
+  width: 1em;
+  height: 0.5em;
+  transform: rotate(30deg) translateZ(-1px);
+  transform-origin: 0.25em 0.25em;
+}
+
+.uiverse-hamster-spoke {
+  animation: uiverseSpoke var(--dur) linear infinite;
+  background: radial-gradient(100% 100% at center, hsl(0,0%,60%) 4.8%, hsla(0,0%,60%,0) 5%),
+    linear-gradient(hsla(0,0%,55%,0) 46.9%, hsl(0,0%,65%) 47% 52.9%, hsla(0,0%,65%,0) 53%) 50% 50% / 99% 99% no-repeat;
+}
+
+@keyframes uiverseHamster {
+  from, to { transform: rotate(4deg) translate(-0.8em, 1.85em); }
+  50% { transform: rotate(0) translate(-0.8em, 1.85em); }
+}
+
+@keyframes uiverseHamsterHead {
+  from, 25%, 50%, 75%, to { transform: rotate(0); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(8deg); }
+}
+
+@keyframes uiverseHamsterEye {
+  from, 90%, to { transform: scaleY(1); }
+  95% { transform: scaleY(0); }
+}
+
+@keyframes uiverseHamsterEar {
+  from, 25%, 50%, 75%, to { transform: rotate(0); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(12deg); }
+}
+
+@keyframes uiverseHamsterBody {
+  from, 25%, 50%, 75%, to { transform: rotate(0); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-2deg); }
+}
+
+@keyframes uiverseHamsterFRLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(50deg) translateZ(-1px); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-30deg) translateZ(-1px); }
+}
+
+@keyframes uiverseHamsterFLLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(-30deg); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(50deg); }
+}
+
+@keyframes uiverseHamsterBRLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(-60deg) translateZ(-1px); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(20deg) translateZ(-1px); }
+}
+
+@keyframes uiverseHamsterBLLimb {
+  from, 25%, 50%, 75%, to { transform: rotate(20deg); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-60deg); }
+}
+
+@keyframes uiverseHamsterTail {
+  from, 25%, 50%, 75%, to { transform: rotate(30deg) translateZ(-1px); }
+  12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(10deg) translateZ(-1px); }
+}
+
+@keyframes uiverseSpoke {
+  from { transform: rotate(0); }
+  to { transform: rotate(-1turn); }
+}
+
+/*
+ * From Uiverse.io by Shoh2008 - https://uiverse.io/Shoh2008/cold-walrus-85
+ * MIT License, Copyright (c) Shoh2008 (c0der)
+ */
+.uiverse-rock-loader {
+  position: relative;
+  font-size: 16px;
+  width: 5.5em;
+  height: 5.5em;
+}
+
+.uiverse-rock-loader:before {
+  content: '';
+  position: absolute;
+  transform: translate(-50%, -50%) rotate(45deg);
+  height: 100%;
+  width: 4px;
+  background: #0f172a;
+  left: 50%;
+  top: 50%;
+}
+
+.uiverse-rock-loader:after {
+  content: '';
+  position: absolute;
+  left: 0.2em;
+  bottom: 0.18em;
+  width: 1em;
+  height: 1em;
+  background-color: orange;
+  border-radius: 15%;
+  animation: uiverseRollingRock 2.5s cubic-bezier(.79, 0, .47, .97) infinite;
+}
+
+@keyframes uiverseRollingRock {
+  0% { transform: translate(0, -1em) rotate(-45deg); }
+  5% { transform: translate(0, -1em) rotate(-50deg); }
+  20% { transform: translate(1em, -2em) rotate(47deg); }
+  25% { transform: translate(1em, -2em) rotate(45deg); }
+  30% { transform: translate(1em, -2em) rotate(40deg); }
+  45% { transform: translate(2em, -3em) rotate(137deg); }
+  50% { transform: translate(2em, -3em) rotate(135deg); }
+  55% { transform: translate(2em, -3em) rotate(130deg); }
+  70% { transform: translate(3em, -4em) rotate(217deg); }
+  75% { transform: translate(3em, -4em) rotate(220deg); }
+  100% { transform: translate(0, -1em) rotate(-225deg); }
 }

@@ -333,7 +333,7 @@ export default function P2PDropReceiverPage() {
     typeof window !== "undefined" ? `${window.location.origin}/drop/${id.toUpperCase()}` : "";
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-4 sm:p-6 font-sans relative overflow-y-auto">
+    <div className="min-h-screen bg-background text-foreground flex flex-col items-center py-6 px-4 sm:px-6 font-sans relative overflow-y-auto">
       <div className="w-full max-w-md sm:max-w-lg flex items-center justify-between mb-4 pt-2">
         <div className="flex items-center gap-2.5">
           {canReturn && (
@@ -547,6 +547,7 @@ export default function P2PDropReceiverPage() {
               qrValue={dropUrl || `https://padx.vercel.app/drop/${id.toUpperCase()}`}
               qrSize={200}
               scanInstruction="DIRECT WEBRTC P2P STREAM"
+              showLoaderOverlay={(status === "connecting" || status === "receiving") && !hasLiveMedia}
               progress={{
                 percent: hasLiveMedia ? 100 : progress,
                 label:
