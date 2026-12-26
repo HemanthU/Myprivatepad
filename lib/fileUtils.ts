@@ -731,3 +731,126 @@ export function triggerBrowserDownload(url: string, fileName: string) {
   a.click();
   document.body.removeChild(a);
 }
+
+/** Compute SHA-256 hex checksum of a Blob/File (capped at 500MB to prevent browser OOM) */
+export async function computeSha256Hex(blob: Blob): Promise<string | null> {
+  try {
+    if (blob.size > 500 * 1024 * 1024 || typeof crypto === "undefined" || !crypto.subtle) {
+      return null;
+    }
+    const buffer = await blob.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    return null;
+  }
+}
+
+/** Inspect RTCPeerConnection stats to determine connection type (LAN / P2P / TURN) & RTT latency */
+export async function getWebRtcDiagnostics(
+  pc: RTCPeerConnection
+): Promise<{ connectionType: string; rttMs: number | null }> {
+  try {
+    const stats = await pc.getStats();
+    let activePair: any = null;
+    const candidates = new Map<string, any>();
+
+    stats.forEach((report) => {
+      if (report.type === "remote-candidate" || report.type === "local-candidate") {
+        candidates.set(report.id, report);
+      }
+      if (report.type === "candidate-pair" && (report.nominated || report.state === "succeeded")) {
+        activePair = report;
+      }
+    });
+
+    if (!activePair) return { connectionType: "P2P", rttMs: null };
+    const rttMs =
+      typeof activePair.currentRoundTripTime === "number"
+        ? Math.round(activePair.currentRoundTripTime * 1000)
+        : null;
+
+    const remote = candidates.get(activePair.remoteCandidateId);
+    const local = candidates.get(activePair.localCandidateId);
+    const candType = remote?.candidateType || local?.candidateType || "";
+
+    let connectionType = "Direct P2P";
+    if (candType === "relay") connectionType = "TURN Relay";
+    else if (candType === "host") connectionType = "Direct LAN";
+    else if (candType === "srflx" || candType === "prflx") connectionType = "Direct P2P";
+
+    return { connectionType, rttMs };
+  } catch {
+    return { connectionType: "P2P", rttMs: null };
+  }
+}
+
+/** Recursively collect files + relative folder paths from a DataTransfer drop */
+export async function collectDroppedEntries(
+  dataTransfer: DataTransfer
+): Promise<{ file: File; relativePath: string }[]> {
+  const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+  const entries = items
+    .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
+    .filter(Boolean) as FileSystemEntry[];
+
+  if (entries.length === 0) {
+    return Array.from(dataTransfer.files || []).map((file) => ({
+      file,
+      relativePath: (file as any).webkitRelativePath || file.name,
+    }));
+  }
+
+  const results: { file: File; relativePath: string }[] = [];
+
+  const readEntry = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
+    if (entry.isFile) {
+      const fileEntry = entry as FileSystemFileEntry;
+      const file = await new Promise<File>((resolve, reject) => fileEntry.file(resolve, reject));
+      results.push({ file, relativePath: prefix ? `${prefix}/${file.name}` : file.name });
+    } else if (entry.isDirectory) {
+      const dirEntry = entry as FileSystemDirectoryEntry;
+      const reader = dirEntry.createReader();
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const readAll = async (): Promise<FileSystemEntry[]> => {
+        const batch = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+          reader.readEntries(resolve, reject)
+        );
+        if (batch.length === 0) return [];
+        return batch.concat(await readAll());
+      };
+      const children = await readAll();
+      for (const child of children) {
+        await readEntry(child, nextPrefix);
+      }
+    }
+  };
+
+  for (const entry of entries) {
+    await readEntry(entry, "");
+  }
+  return results;
+}
+
+/** Package 1+ files or folder trees into a single File (instant STORE ZIP if multiple or nested) */
+export async function packageDropBatch(
+  entries: { file: File; relativePath: string }[]
+): Promise<File> {
+  if (entries.length === 1 && !entries[0].relativePath.includes("/")) {
+    return entries[0].file;
+  }
+  const zip = new JSZip();
+  for (const { file, relativePath } of entries) {
+    zip.file(relativePath || file.name, file);
+  }
+  const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+  const rootFolder = entries[0]?.relativePath.includes("/")
+    ? entries[0].relativePath.split("/")[0]
+    : null;
+  const zipName = rootFolder
+    ? `${rootFolder}.zip`
+    : `padx-drop-${entries.length}-files.zip`;
+  return new File([blob], zipName, { type: "application/zip" });
+}

@@ -8,21 +8,29 @@ import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import QrScannerModal from "@/components/ui/QrScannerModal";
 import PadXLogo from "@/components/ui/PadXLogo";
-import { formatSize, hashPasscode, DROP_ICE_SERVERS } from "@/lib/fileUtils";
+import {
+  formatSize,
+  hashPasscode,
+  DROP_ICE_SERVERS,
+  computeSha256Hex,
+  getWebRtcDiagnostics,
+  collectDroppedEntries,
+  packageDropBatch,
+} from "@/lib/fileUtils";
 import { useToast } from "@/hooks/useToast";
-import JSZip from "jszip";
 import {
   Radio,
   ArrowRight,
   ChevronLeft,
-  ShieldCheck,
   Clipboard,
-  Zap,
   UploadCloud,
   Copy,
   X,
   Lock,
   QrCode,
+  FolderUp,
+  Pause,
+  Play,
 } from "lucide-react";
 
 export default function DropHubPage() {
@@ -33,7 +41,13 @@ export default function DropHubPage() {
   const [dropPin, setDropPin] = useState("");
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [canReturn, setCanReturn] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [netDiag, setNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const pausedRef = useRef(false);
+  const resumeResolverRef = useRef<(() => void) | null>(null);
+  const channelRef = useRef<RTCDataChannel | null>(null);
 
   const [dropSession, setDropSession] = useState<{
     id: string;
@@ -54,6 +68,12 @@ export default function DropHubPage() {
   }, []);
 
   const stopDrop = async () => {
+    pausedRef.current = false;
+    setIsPaused(false);
+    setNetDiag(null);
+    resumeResolverRef.current?.();
+    resumeResolverRef.current = null;
+    channelRef.current = null;
     dropCleanupRef.current?.();
     dropCleanupRef.current = null;
     if (dropPcRef.current) {
@@ -66,17 +86,27 @@ export default function DropHubPage() {
     setDropSession(null);
   };
 
-  const startSendDrop = async (rawFiles: File[]) => {
-    if (rawFiles.length === 0) return;
-    let fileToSend = rawFiles[0];
-    if (rawFiles.length > 1) {
-      toast(`Packaging ${rawFiles.length} files for P2P Drop...`, "info");
-      const zip = new JSZip();
-      rawFiles.forEach((f) => zip.file(f.name, f));
-      const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
-      fileToSend = new File([blob], `padx-drop-${rawFiles.length}-files.zip`, {
-        type: "application/zip",
-      });
+  const togglePause = () => {
+    const next = !pausedRef.current;
+    pausedRef.current = next;
+    setIsPaused(next);
+    if (channelRef.current?.readyState === "open") {
+      channelRef.current.send(JSON.stringify({ __CTRL__: next ? "PAUSE" : "RESUME" }));
+    }
+    if (!next) {
+      resumeResolverRef.current?.();
+      resumeResolverRef.current = null;
+    }
+  };
+
+  const startSendDrop = async (entries: { file: File; relativePath: string }[]) => {
+    if (entries.length === 0) return;
+    let fileToSend: File;
+    if (entries.length > 1 || entries[0].relativePath.includes("/")) {
+      toast(`Packaging ${entries.length} item(s) for P2P Drop...`, "info");
+      fileToSend = await packageDropBatch(entries);
+    } else {
+      fileToSend = entries[0].file;
     }
 
     await stopDrop();
@@ -86,6 +116,8 @@ export default function DropHubPage() {
     const dropUrl = `${window.location.origin}/drop/${dropId}`;
     setDropSession({ id: dropId, file: fileToSend, url: dropUrl, status: "waiting", progress: 0 });
 
+    const sha256Promise = computeSha256Hex(fileToSend);
+
     try {
       const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       dropPcRef.current = pc;
@@ -93,9 +125,17 @@ export default function DropHubPage() {
       const channel = pc.createDataChannel("file-beam");
       channel.binaryType = "arraybuffer";
       channel.bufferedAmountLowThreshold = 4 * 1024 * 1024;
+      channelRef.current = channel;
+
+      const diagInterval = setInterval(async () => {
+        if (pc.connectionState === "connected") {
+          setNetDiag(await getWebRtcDiagnostics(pc));
+        }
+      }, 2000);
 
       channel.onopen = async () => {
         setDropSession((prev) => (prev ? { ...prev, status: "streaming", progress: 0 } : null));
+        setNetDiag(await getWebRtcDiagnostics(pc));
         const SLAB_SIZE = 4 * 1024 * 1024;
         const FRAME_SIZE = 128 * 1024;
         const HIGH_WATER = 8 * 1024 * 1024;
@@ -104,11 +144,23 @@ export default function DropHubPage() {
 
         while (offset < fileToSend.size) {
           if (channel.readyState !== "open") break;
+          if (pausedRef.current) {
+            await new Promise<void>((resolve) => {
+              resumeResolverRef.current = resolve;
+            });
+            if (channel.readyState !== "open") break;
+          }
           const slabEnd = Math.min(offset + SLAB_SIZE, fileToSend.size);
           const slabBytes = new Uint8Array(await fileToSend.slice(offset, slabEnd).arrayBuffer());
 
           for (let pos = 0; pos < slabBytes.byteLength; pos += FRAME_SIZE) {
             if (channel.readyState !== "open") break;
+            if (pausedRef.current) {
+              await new Promise<void>((resolve) => {
+                resumeResolverRef.current = resolve;
+              });
+              if (channel.readyState !== "open") break;
+            }
             if (channel.bufferedAmount > HIGH_WATER) {
               await new Promise<void>((resolve) => {
                 const onLow = () => {
@@ -131,8 +183,10 @@ export default function DropHubPage() {
           }
         }
 
+        clearInterval(diagInterval);
         if (channel.readyState === "open") {
-          channel.send("__EOF__");
+          const sha256 = await sha256Promise;
+          channel.send(JSON.stringify({ __EOF__: true, sha256 }));
           setDropSession((prev) => (prev ? { ...prev, status: "completed", progress: 100 } : null));
           toast(`P2P Drop "${fileToSend.name}" complete!`, "success");
         }
@@ -178,6 +232,7 @@ export default function DropHubPage() {
       });
 
       dropCleanupRef.current = () => {
+        clearInterval(diagInterval);
         unsubRoom();
         unsubCand();
       };
@@ -221,11 +276,11 @@ export default function DropHubPage() {
       <div className="w-full max-w-md sm:max-w-lg flex flex-col items-center gap-4 relative z-10 my-auto">
         {dropSession ? (
           <div className="w-full flex flex-col items-center gap-3">
-            {/* Row 1: Drop Code + Close */}
+            {/* Row 1: Drop Code + Pause/Resume + Close */}
             <div className="w-full flex items-center gap-2">
               <div className="flex-1 flex items-center justify-between gap-2 glass-frosted border border-slate-300/80 dark:border-white/20 rounded-2xl px-3.5 py-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Radio size={14} className={dropSession.status === "streaming" ? "animate-pulse text-emerald-500 shrink-0" : "shrink-0"} />
+                  <Radio size={14} className={dropSession.status === "streaming" && !isPaused ? "animate-pulse text-emerald-500 shrink-0" : "shrink-0"} />
                   <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500 dark:text-gray-400 shrink-0">CODE</span>
                   <span className="text-base sm:text-lg font-mono font-black tracking-[0.22em] truncate">
                     {dropSession.id}
@@ -242,6 +297,15 @@ export default function DropHubPage() {
                   <Copy size={14} />
                 </button>
               </div>
+              {dropSession.status === "streaming" && (
+                <button
+                  onClick={togglePause}
+                  className="p-2.5 rounded-full glass-frosted border border-slate-300/80 dark:border-white/20 shrink-0"
+                  title={isPaused ? "Resume Transfer" : "Pause Transfer"}
+                >
+                  {isPaused ? <Play size={16} /> : <Pause size={16} />}
+                </button>
+              )}
               <button
                 onClick={stopDrop}
                 className="p-2.5 rounded-full glass-frosted border border-slate-300/80 dark:border-white/20 shrink-0"
@@ -273,7 +337,9 @@ export default function DropHubPage() {
             <ThermalReceipt
               title="*** PADX DROP ***"
               subtitle={dropSession.file.name}
-              meta={`${formatSize(dropSession.file.size)} • CODE: ${dropSession.id}`}
+              meta={`${formatSize(dropSession.file.size)} • CODE: ${dropSession.id}${
+                netDiag ? ` • ${netDiag.connectionType}${netDiag.rttMs !== null ? ` (${netDiag.rttMs}ms)` : ""}` : ""
+              }`}
               statusLabel={dropPin.trim() ? "SECURITY:" : undefined}
               statusValue={dropPin.trim() ? "PIN LOCKED" : undefined}
               qrValue={dropSession.url}
@@ -284,11 +350,13 @@ export default function DropHubPage() {
                 label:
                   dropSession.status === "waiting"
                     ? "Waiting for receiver to open link or scan QR..."
-                    : dropSession.status === "streaming"
-                      ? `Streaming direct: ${dropSession.progress}%`
-                      : dropSession.status === "completed"
-                        ? "Transfer complete!"
-                        : "P2P connection error.",
+                    : isPaused
+                      ? `Paused at ${dropSession.progress}%`
+                      : dropSession.status === "streaming"
+                        ? `Streaming direct: ${dropSession.progress}%`
+                        : dropSession.status === "completed"
+                          ? "Transfer complete!"
+                          : "P2P connection error.",
               }}
             />
           </div>
@@ -378,7 +446,28 @@ export default function DropHubPage() {
                   className="hidden"
                   onChange={(e) => {
                     const list = e.target.files ? Array.from(e.target.files) : [];
-                    if (list.length > 0) startSendDrop(list);
+                    if (list.length > 0) {
+                      startSendDrop(list.map((file) => ({ file, relativePath: file.name })));
+                    }
+                    e.target.value = "";
+                  }}
+                />
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  multiple
+                  {...({ webkitdirectory: "", directory: "" } as any)}
+                  className="hidden"
+                  onChange={(e) => {
+                    const list = e.target.files ? Array.from(e.target.files) : [];
+                    if (list.length > 0) {
+                      startSendDrop(
+                        list.map((file) => ({
+                          file,
+                          relativePath: (file as any).webkitRelativePath || file.name,
+                        }))
+                      );
+                    }
                     e.target.value = "";
                   }}
                 />
@@ -387,28 +476,38 @@ export default function DropHubPage() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
+                  onDrop={async (e) => {
                     e.preventDefault();
-                    const list = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
-                    if (list.length > 0) startSendDrop(list);
+                    const entries = await collectDroppedEntries(e.dataTransfer);
+                    if (entries.length > 0) startSendDrop(entries);
                   }}
-                  className="w-full py-10 px-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/25 glass-clear hover:glass-frosted transition-all flex flex-col items-center gap-2.5 cursor-pointer"
+                  className="w-full py-9 px-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-white/25 glass-clear hover:glass-frosted transition-all flex flex-col items-center gap-2.5 cursor-pointer"
                 >
                   <UploadCloud size={28} className="text-slate-700 dark:text-gray-200" />
                   <span className="text-xs font-black uppercase tracking-widest">DROP FILES</span>
                 </button>
 
-                <div className="relative w-full">
-                  <Lock size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={8}
-                    value={dropPin}
-                    onChange={(e) => setDropPin(e.target.value)}
-                    placeholder="PIN (Optional)"
-                    className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
-                  />
+                <div className="w-full flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => folderInputRef.current?.click()}
+                    className="px-3.5 py-2.5 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                    title="Send entire folder preserving subfolder structure"
+                  >
+                    <FolderUp size={14} /> Folder
+                  </button>
+                  <div className="relative flex-1">
+                    <Lock size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={dropPin}
+                      onChange={(e) => setDropPin(e.target.value)}
+                      placeholder="PIN (Optional)"
+                      className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
+                    />
+                  </div>
                 </div>
               </div>
             )}

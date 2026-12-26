@@ -3,8 +3,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { formatSize, formatEta, hashPasscode, triggerBrowserDownload, DROP_ICE_SERVERS } from "@/lib/fileUtils";
+import {
+  formatSize,
+  formatEta,
+  hashPasscode,
+  triggerBrowserDownload,
+  DROP_ICE_SERVERS,
+  computeSha256Hex,
+  getWebRtcDiagnostics,
+} from "@/lib/fileUtils";
 import QrScannerModal from "./QrScannerModal";
+import DropPreviewModal from "./DropPreviewModal";
 import {
   Radio,
   Download,
@@ -18,6 +27,8 @@ import {
   Lock,
   UploadCloud,
   QrCode,
+  Eye,
+  Pause,
 } from "lucide-react";
 
 interface P2PReceiveModalProps {
@@ -30,7 +41,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
   const [codeInput, setCodeInput] = useState("");
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [meta, setMeta] = useState<{ fileName: string; fileSize: number; fileType: string } | null>(null);
-  const [status, setStatus] = useState<"idle" | "pin" | "connecting" | "receiving" | "completed" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "pin" | "connecting" | "receiving" | "paused" | "completed" | "error">("idle");
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -39,6 +50,9 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [savedToPad, setSavedToPad] = useState(false);
   const [showQrScanner, setShowQrScanner] = useState(false);
+  const [integrity, setIntegrity] = useState<"none" | "verified" | "mismatch">("none");
+  const [netDiag, setNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const receivedBlobRef = useRef<Blob | null>(null);
@@ -65,6 +79,9 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
     setPinInput("");
     setPinError(null);
     setSavedToPad(false);
+    setIntegrity("none");
+    setNetDiag(null);
+    setShowPreview(false);
     setStatus("idle");
     setActiveCode(null);
   };
@@ -93,19 +110,43 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
       let lastUiTick = Date.now();
       let lastSpeedTick = Date.now();
 
+      const diagInterval = setInterval(async () => {
+        if (pc.connectionState === "connected") {
+          setNetDiag(await getWebRtcDiagnostics(pc));
+        }
+      }, 2000);
+
       pc.ondatachannel = (event) => {
         const channel = event.channel;
         channel.binaryType = "arraybuffer";
 
-        channel.onopen = () => {
+        channel.onopen = async () => {
           setStatus("receiving");
           lastUiTick = Date.now();
           lastSpeedTick = Date.now();
+          setNetDiag(await getWebRtcDiagnostics(pc));
         };
 
-        channel.onmessage = (msgEvent) => {
+        channel.onmessage = async (msgEvent) => {
           if (typeof msgEvent.data === "string") {
-            if (msgEvent.data === "__EOF__") {
+            let parsed: any = null;
+            if (msgEvent.data.startsWith("{")) {
+              try {
+                parsed = JSON.parse(msgEvent.data);
+              } catch {}
+            }
+            if (parsed?.__CTRL__ === "PAUSE") {
+              setStatus("paused");
+              return;
+            }
+            if (parsed?.__CTRL__ === "RESUME") {
+              setStatus("receiving");
+              lastSpeedTick = Date.now();
+              lastBytes = totalBytes;
+              return;
+            }
+            if (msgEvent.data === "__EOF__" || parsed?.__EOF__) {
+              clearInterval(diagInterval);
               setReceivedBytes(totalBytes);
               const blob = new Blob(chunksRef.current, {
                 type: data.fileType || "application/octet-stream",
@@ -114,6 +155,13 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
               const url = window.URL.createObjectURL(blob);
               setDownloadUrl(url);
               setStatus("completed");
+
+              if (parsed?.sha256) {
+                const localHash = await computeSha256Hex(blob);
+                if (localHash) {
+                  setIntegrity(localHash === parsed.sha256 ? "verified" : "mismatch");
+                }
+              }
               triggerBrowserDownload(url, data.fileName);
               return;
             }
@@ -164,6 +212,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
       });
 
       cleanupRef.current = () => {
+        clearInterval(diagInterval);
         unsubCandidates();
         unsubRoom();
       };
@@ -183,6 +232,8 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
     setReceivedBytes(0);
     setSpeedMBps(0);
     setSavedToPad(false);
+    setIntegrity("none");
+    setNetDiag(null);
     chunksRef.current = [];
     receivedBlobRef.current = null;
 
@@ -193,7 +244,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
 
       if (!snap.exists()) {
         setStatus("error");
-        setErrorMsg("Beam code not found or sender closed their tab.");
+        setErrorMsg("Drop code not found or sender closed their tab.");
         return;
       }
 
@@ -375,6 +426,8 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
             <div className="w-14 h-14 rounded-2xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-center">
               {status === "completed" ? (
                 <CheckCircle2 size={28} className="text-emerald-600 dark:text-emerald-400" />
+              ) : status === "paused" ? (
+                <Pause size={26} className="text-amber-500" />
               ) : status === "receiving" ? (
                 <Radio size={28} className="text-slate-900 dark:text-white animate-pulse" />
               ) : (
@@ -382,7 +435,10 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
               )}
             </div>
             <div className="w-full">
-              <p className="text-xs font-mono text-slate-500 dark:text-gray-400">CODE: {activeCode}</p>
+              <p className="text-xs font-mono text-slate-500 dark:text-gray-400">
+                CODE: {activeCode}
+                {netDiag ? ` • ${netDiag.connectionType}${netDiag.rttMs !== null ? ` (${netDiag.rttMs}ms)` : ""}` : ""}
+              </p>
               <h3 className="text-base font-extrabold text-slate-900 dark:text-white break-all mt-0.5">
                 {meta?.fileName || "Connecting to sender..."}
               </h3>
@@ -391,6 +447,7 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
                   {formatSize(receivedBytes)} / {formatSize(meta.fileSize)}
                   {status === "receiving" && speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}
                   {eta ? ` • ${eta}` : ""}
+                  {integrity === "verified" ? " • SHA-256 Verified" : ""}
                 </p>
               )}
             </div>
@@ -403,18 +460,28 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
               </div>
               <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400">
                 {status === "connecting" && "Establishing encrypted peer-to-peer tunnel..."}
+                {status === "paused" && `Paused by sender at ${progress}%`}
                 {status === "receiving" && `${progress}% streamed directly`}
                 {status === "completed" && "100% Complete — Download started!"}
               </p>
             </div>
             <div className="w-full flex flex-wrap gap-2">
               {status === "completed" && downloadUrl && meta && (
-                <button
-                  onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
-                >
-                  <Download size={14} /> Download
-                </button>
+                <>
+                  <button
+                    onClick={() => setShowPreview(true)}
+                    className="py-2.5 px-3 rounded-xl glass-clear border border-slate-300 dark:border-white/15 font-bold text-xs text-slate-900 dark:text-white flex items-center justify-center gap-1"
+                    title="Preview File"
+                  >
+                    <Eye size={14} /> Preview
+                  </button>
+                  <button
+                    onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Download size={14} /> Download
+                  </button>
+                </>
               )}
               {status === "completed" && onSaveToPad && meta && (
                 <button
@@ -449,6 +516,17 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
           }
         }}
       />
+
+      {meta && (
+        <DropPreviewModal
+          isOpen={showPreview}
+          onClose={() => setShowPreview(false)}
+          url={downloadUrl}
+          fileName={meta.fileName}
+          fileType={meta.fileType}
+          fileSize={meta.fileSize}
+        />
+      )}
     </div>
   );
 }

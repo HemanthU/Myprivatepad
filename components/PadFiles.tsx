@@ -38,6 +38,8 @@ import {
   uploadToExternalStorage,
   runPool,
   DROP_ICE_SERVERS,
+  computeSha256Hex,
+  getWebRtcDiagnostics,
 } from "@/lib/fileUtils";
 
 export default function PadFiles({
@@ -158,6 +160,11 @@ export default function PadFiles({
   } | null>(null);
   const [showReceiveBeam, setShowReceiveBeam] = useState(false);
   const [beamPin, setBeamPin] = useState("");
+  const [dropPaused, setDropPaused] = useState(false);
+  const [dropNetDiag, setDropNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
+  const dropPausedRef = useRef(false);
+  const dropResumeRef = useRef<(() => void) | null>(null);
+  const dropChannelRef = useRef<RTCDataChannel | null>(null);
   const bypassP2PRef = useRef(false);
   const beamPcRef = useRef<RTCPeerConnection | null>(null);
   const beamCleanupRef = useRef<(() => void) | null>(null);
@@ -941,6 +948,12 @@ export default function PadFiles({
   };
 
   const stopP2PBeam = useCallback(() => {
+    dropPausedRef.current = false;
+    setDropPaused(false);
+    setDropNetDiag(null);
+    dropResumeRef.current?.();
+    dropResumeRef.current = null;
+    dropChannelRef.current = null;
     if (beamCleanupRef.current) {
       beamCleanupRef.current();
       beamCleanupRef.current = null;
@@ -955,9 +968,25 @@ export default function PadFiles({
     setBeamSession(null);
   }, [beamSession]);
 
+  const toggleDropPause = () => {
+    const next = !dropPausedRef.current;
+    dropPausedRef.current = next;
+    setDropPaused(next);
+    if (dropChannelRef.current?.readyState === "open") {
+      dropChannelRef.current.send(JSON.stringify({ __CTRL__: next ? "PAUSE" : "RESUME" }));
+    }
+    if (!next) {
+      dropResumeRef.current?.();
+      dropResumeRef.current = null;
+    }
+  };
+
   const startP2PBeam = async (file: File) => {
     if (beamCleanupRef.current) beamCleanupRef.current();
     if (beamPcRef.current) beamPcRef.current.close();
+    dropPausedRef.current = false;
+    setDropPaused(false);
+    setDropNetDiag(null);
 
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let beamId = "";
@@ -967,6 +996,8 @@ export default function PadFiles({
     const beamUrl = `${window.location.origin}/drop/${beamId}`;
     setBeamSession({ id: beamId, file, url: beamUrl, status: "waiting", progress: 0 });
 
+    const sha256Promise = computeSha256Hex(file);
+
     try {
       const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
       beamPcRef.current = pc;
@@ -974,9 +1005,17 @@ export default function PadFiles({
       const channel = pc.createDataChannel("file-beam");
       channel.binaryType = "arraybuffer";
       channel.bufferedAmountLowThreshold = 4 * 1024 * 1024;
+      dropChannelRef.current = channel;
+
+      const diagInterval = setInterval(async () => {
+        if (pc.connectionState === "connected") {
+          setDropNetDiag(await getWebRtcDiagnostics(pc));
+        }
+      }, 2000);
 
       channel.onopen = async () => {
         setBeamSession((prev) => (prev ? { ...prev, status: "streaming", progress: 0 } : null));
+        setDropNetDiag(await getWebRtcDiagnostics(pc));
         const SLAB_SIZE = 4 * 1024 * 1024;
         const FRAME_SIZE = 128 * 1024;
         const HIGH_WATER = 8 * 1024 * 1024;
@@ -985,12 +1024,24 @@ export default function PadFiles({
 
         while (offset < file.size) {
           if (channel.readyState !== "open") break;
+          if (dropPausedRef.current) {
+            await new Promise<void>((resolve) => {
+              dropResumeRef.current = resolve;
+            });
+            if (channel.readyState !== "open") break;
+          }
           const slabEnd = Math.min(offset + SLAB_SIZE, file.size);
           const slabBuf = await file.slice(offset, slabEnd).arrayBuffer();
           const slabBytes = new Uint8Array(slabBuf);
 
           for (let pos = 0; pos < slabBytes.byteLength; pos += FRAME_SIZE) {
             if (channel.readyState !== "open") break;
+            if (dropPausedRef.current) {
+              await new Promise<void>((resolve) => {
+                dropResumeRef.current = resolve;
+              });
+              if (channel.readyState !== "open") break;
+            }
             if (channel.bufferedAmount > HIGH_WATER) {
               await new Promise<void>((resolve) => {
                 const onLow = () => {
@@ -1013,8 +1064,10 @@ export default function PadFiles({
           }
         }
 
+        clearInterval(diagInterval);
         if (channel.readyState === "open") {
-          channel.send("__EOF__");
+          const sha256 = await sha256Promise;
+          channel.send(JSON.stringify({ __EOF__: true, sha256 }));
           setBeamSession((prev) => (prev ? { ...prev, status: "completed", progress: 100 } : null));
           toast(`P2P Drop "${file.name}" complete!`, "success");
         }
@@ -2658,6 +2711,15 @@ export default function PadFiles({
                   <Copy size={14} />
                 </button>
               </div>
+              {beamSession.status === "streaming" && (
+                <button
+                  onClick={toggleDropPause}
+                  className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-white border border-white/15 shrink-0"
+                  title={dropPaused ? "Resume Transfer" : "Pause Transfer"}
+                >
+                  {dropPaused ? <Play size={16} /> : <Pause size={16} />}
+                </button>
+              )}
               <button
                 onClick={stopP2PBeam}
                 className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-white border border-white/15 shrink-0"
@@ -2690,7 +2752,9 @@ export default function PadFiles({
             <ThermalReceipt
               title="*** PADX DROP ***"
               subtitle={beamSession.file.name}
-              meta={`${formatSize(beamSession.file.size)} • CODE: ${beamSession.id}`}
+              meta={`${formatSize(beamSession.file.size)} • CODE: ${beamSession.id}${
+                dropNetDiag ? ` • ${dropNetDiag.connectionType}${dropNetDiag.rttMs !== null ? ` (${dropNetDiag.rttMs}ms)` : ""}` : ""
+              }`}
               statusLabel={beamPin.trim() ? "SECURITY:" : undefined}
               statusValue={beamPin.trim() ? "PIN LOCKED" : undefined}
               qrValue={beamSession.url}
@@ -2701,11 +2765,13 @@ export default function PadFiles({
                 label:
                   beamSession.status === "waiting"
                     ? "Waiting for receiver to open link or scan QR..."
-                    : beamSession.status === "streaming"
-                      ? `Streaming direct: ${beamSession.progress}%`
-                      : beamSession.status === "completed"
-                        ? "Transfer complete!"
-                        : "P2P connection error.",
+                    : dropPaused
+                      ? `Paused at ${beamSession.progress}%`
+                      : beamSession.status === "streaming"
+                        ? `Streaming direct: ${beamSession.progress}%`
+                        : beamSession.status === "completed"
+                          ? "Transfer complete!"
+                          : "P2P connection error.",
               }}
             />
           </div>

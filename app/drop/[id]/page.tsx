@@ -14,7 +14,16 @@ import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThermalReceipt from "@/components/ui/ThermalReceipt";
 import PadXLogo from "@/components/ui/PadXLogo";
-import { formatSize, formatEta, hashPasscode, triggerBrowserDownload, DROP_ICE_SERVERS } from "@/lib/fileUtils";
+import DropPreviewModal from "@/components/ui/DropPreviewModal";
+import {
+  formatSize,
+  formatEta,
+  hashPasscode,
+  triggerBrowserDownload,
+  DROP_ICE_SERVERS,
+  computeSha256Hex,
+  getWebRtcDiagnostics,
+} from "@/lib/fileUtils";
 import {
   Radio,
   Download,
@@ -23,6 +32,9 @@ import {
   AlertTriangle,
   ChevronLeft,
   Lock,
+  Eye,
+  ShieldCheck,
+  Pause,
 } from "lucide-react";
 
 export default function P2PDropReceiverPage() {
@@ -36,7 +48,7 @@ export default function P2PDropReceiverPage() {
     fileType: string;
   } | null>(null);
   const [status, setStatus] = useState<
-    "pin" | "connecting" | "receiving" | "completed" | "error"
+    "pin" | "connecting" | "receiving" | "paused" | "completed" | "error"
   >("connecting");
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
@@ -45,6 +57,9 @@ export default function P2PDropReceiverPage() {
   const [speedMBps, setSpeedMBps] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [canReturn, setCanReturn] = useState(false);
+  const [integrity, setIntegrity] = useState<"none" | "verified" | "mismatch">("none");
+  const [netDiag, setNetDiag] = useState<{ connectionType: string; rttMs: number | null } | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const pendingDropDataRef = useRef<{ dropDocId: string; data: any } | null>(null);
@@ -65,19 +80,43 @@ export default function P2PDropReceiverPage() {
       let lastTick = Date.now();
       chunksRef.current = [];
 
+      const diagInterval = setInterval(async () => {
+        if (pc.connectionState === "connected") {
+          setNetDiag(await getWebRtcDiagnostics(pc));
+        }
+      }, 2000);
+
       pc.ondatachannel = (event) => {
         const channel = event.channel;
         channel.binaryType = "arraybuffer";
 
-        channel.onopen = () => {
+        channel.onopen = async () => {
           setStatus("receiving");
           lastUiTick = Date.now();
           lastTick = Date.now();
+          setNetDiag(await getWebRtcDiagnostics(pc));
         };
 
-        channel.onmessage = (msgEvent) => {
+        channel.onmessage = async (msgEvent) => {
           if (typeof msgEvent.data === "string") {
-            if (msgEvent.data === "__EOF__") {
+            let parsed: any = null;
+            if (msgEvent.data.startsWith("{")) {
+              try {
+                parsed = JSON.parse(msgEvent.data);
+              } catch {}
+            }
+            if (parsed?.__CTRL__ === "PAUSE") {
+              setStatus("paused");
+              return;
+            }
+            if (parsed?.__CTRL__ === "RESUME") {
+              setStatus("receiving");
+              lastTick = Date.now();
+              lastBytes = totalBytes;
+              return;
+            }
+            if (msgEvent.data === "__EOF__" || parsed?.__EOF__) {
+              clearInterval(diagInterval);
               setReceivedBytes(totalBytes);
               const blob = new Blob(chunksRef.current, {
                 type: data.fileType || "application/octet-stream",
@@ -85,6 +124,13 @@ export default function P2PDropReceiverPage() {
               const url = window.URL.createObjectURL(blob);
               setDownloadUrl(url);
               setStatus("completed");
+
+              if (parsed?.sha256) {
+                const localHash = await computeSha256Hex(blob);
+                if (localHash) {
+                  setIntegrity(localHash === parsed.sha256 ? "verified" : "mismatch");
+                }
+              }
               triggerBrowserDownload(url, data.fileName);
               return;
             }
@@ -148,6 +194,7 @@ export default function P2PDropReceiverPage() {
       });
 
       cleanupRef.current = () => {
+        clearInterval(diagInterval);
         unsubCandidates();
         unsubRoom();
       };
@@ -312,6 +359,8 @@ export default function P2PDropReceiverPage() {
                 <div className="w-9 h-9 rounded-xl glass-clear border border-slate-300 dark:border-white/15 flex items-center justify-center shrink-0">
                   {status === "completed" ? (
                     <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
+                  ) : status === "paused" ? (
+                    <Pause size={18} className="text-amber-500" />
                   ) : status === "receiving" ? (
                     <Radio size={18} className="text-emerald-500 animate-pulse" />
                   ) : (
@@ -319,25 +368,48 @@ export default function P2PDropReceiverPage() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold truncate">
-                    {meta?.fileName || "Connecting to sender..."}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-extrabold truncate">
+                      {meta?.fileName || "Connecting to sender..."}
+                    </p>
+                    {integrity === "verified" && (
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        <ShieldCheck size={11} /> SHA-256
+                      </span>
+                    )}
+                    {integrity === "mismatch" && (
+                      <span className="text-[9px] font-mono font-bold text-red-500 shrink-0">
+                        Hash Mismatch
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] font-mono text-slate-600 dark:text-gray-400 truncate">
                     {meta
                       ? `${formatSize(receivedBytes)} / ${formatSize(meta.fileSize)}${
                           status === "receiving" && speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""
-                        }${eta ? ` • ${eta}` : ""}`
+                        }${eta ? ` • ${eta}` : ""}${
+                          netDiag ? ` • ${netDiag.connectionType}${netDiag.rttMs !== null ? ` ${netDiag.rttMs}ms` : ""}` : ""
+                        }`
                       : "Establishing encrypted tunnel..."}
                   </p>
                 </div>
               </div>
               {status === "completed" && downloadUrl && meta ? (
-                <button
-                  onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
-                  className="px-3.5 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center gap-1.5 shrink-0 hover:opacity-90"
-                >
-                  <Download size={13} /> Save
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => setShowPreview(true)}
+                    className="px-3 py-2 rounded-xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 font-bold text-xs flex items-center gap-1"
+                    title="Preview File"
+                  >
+                    <Eye size={13} />
+                  </button>
+                  <button
+                    onClick={() => triggerBrowserDownload(downloadUrl, meta.fileName)}
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-black font-bold text-xs flex items-center gap-1.5 hover:opacity-90"
+                  >
+                    <Download size={13} /> Save
+                  </button>
+                </div>
               ) : (
                 <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg glass-clear border border-slate-300/60 dark:border-white/15 shrink-0">
                   {progress}%
@@ -354,7 +426,11 @@ export default function P2PDropReceiverPage() {
                   : `CODE: ${id.toUpperCase()}`
               }
               statusLabel="TUNNEL:"
-              statusValue={status.toUpperCase()}
+              statusValue={
+                netDiag
+                  ? `${netDiag.connectionType}${netDiag.rttMs !== null ? ` (${netDiag.rttMs}ms)` : ""}`
+                  : status.toUpperCase()
+              }
               qrValue={dropUrl || `https://padx.vercel.app/drop/${id.toUpperCase()}`}
               qrSize={200}
               scanInstruction="DIRECT WEBRTC P2P STREAM"
@@ -363,14 +439,29 @@ export default function P2PDropReceiverPage() {
                 label:
                   status === "connecting"
                     ? "Establishing encrypted peer-to-peer tunnel..."
-                    : status === "receiving"
-                      ? `${progress}% streamed${speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}${eta ? ` • ${eta}` : ""}`
-                      : "100% Complete — Download started!",
+                    : status === "paused"
+                      ? `Paused by sender at ${progress}%`
+                      : status === "receiving"
+                        ? `${progress}% streamed${speedMBps > 0 ? ` • ${speedMBps} MB/s` : ""}${eta ? ` • ${eta}` : ""}`
+                        : integrity === "verified"
+                          ? "100% Complete • SHA-256 Verified!"
+                          : "100% Complete — Download started!",
               }}
             />
           </>
         )}
       </div>
+
+      {meta && (
+        <DropPreviewModal
+          isOpen={showPreview}
+          onClose={() => setShowPreview(false)}
+          url={downloadUrl}
+          fileName={meta.fileName}
+          fileType={meta.fileType}
+          fileSize={meta.fileSize}
+        />
+      )}
     </div>
   );
 }
