@@ -12,6 +12,7 @@ import {
   doc,
   setDoc,
   getDoc,
+  updateDoc,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -42,6 +43,7 @@ import {
   Mic,
   Square as StopIcon,
   X,
+  Loader2,
 } from "lucide-react";
 
 interface ChatMessage {
@@ -51,11 +53,55 @@ interface ChatMessage {
   type: "text" | "drop" | "image" | "audio" | "live";
   text?: string;
   mediaUrl?: string;
+  thumbUrl?: string;
+  fileType?: string;
   dropCode?: string;
   fileName?: string;
   fileSize?: number;
   createdAt: string;
 }
+
+const createTinyBlurPreview = (file: File): Promise<string | undefined> =>
+  new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 56;
+        const scale = Math.min(maxDim / img.width, maxDim / img.height, 1);
+        const w = Math.max(8, Math.round(img.width * scale));
+        const h = Math.max(8, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          resolve(undefined);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+        URL.revokeObjectURL(url);
+        resolve(dataUrl);
+      } catch {
+        URL.revokeObjectURL(url);
+        resolve(undefined);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(undefined);
+    };
+    img.src = url;
+  });
+
+const isImageDropMessage = (m: ChatMessage) => {
+  if (m.fileType?.startsWith("image/")) return true;
+  if (m.thumbUrl) return true;
+  const name = (m.fileName || "").toLowerCase();
+  return /\.(png|jpe?g|gif|webp|bmp|svg|heic|avif)$/.test(name);
+};
 
 type ActiveThread =
   | { kind: "device"; id: string; name: string }
@@ -77,6 +123,8 @@ export default function PadXConnectPage() {
   const [showAddBar, setShowAddBar] = useState<"pair" | "room" | null>(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [livePreviewKind, setLivePreviewKind] = useState<"screen" | "camera" | null>(null);
+  const [downloadedDrops, setDownloadedDrops] = useState<Record<string, string>>({});
+  const [downloadingDrops, setDownloadingDrops] = useState<Record<string, number>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -241,6 +289,15 @@ export default function PadXConnectPage() {
         });
       });
 
+      const isImage =
+        file.type.startsWith("image/") ||
+        /\.(png|jpe?g|gif|webp|bmp|svg|heic|avif)$/i.test(file.name);
+      const thumbUrl = isImage ? await createTinyBlurPreview(file) : undefined;
+      if (isImage) {
+        const localUrl = URL.createObjectURL(file);
+        setDownloadedDrops((prev) => ({ ...prev, [dropId]: localUrl }));
+      }
+
       // Post file bubble in chat
       const docKey = getThreadDocKey(activeThread);
       await addDoc(collection(db, "files", docKey, "messages"), {
@@ -250,11 +307,134 @@ export default function PadXConnectPage() {
         dropCode: dropId,
         fileName: file.name,
         fileSize: file.size,
+        fileType: file.type || "application/octet-stream",
+        ...(thumbUrl ? { thumbUrl } : {}),
         createdAt: new Date().toISOString(),
       });
       toast(`Shared "${file.name}" in chat (Code: ${dropId})`, "info");
     } catch {
       toast("Failed to attach P2P file.", "error");
+    }
+  };
+
+  const downloadDropImageInChat = async (m: ChatMessage) => {
+    const code = m.dropCode;
+    if (!code) return;
+    if (downloadedDrops[code] || downloadingDrops[code] !== undefined) return;
+
+    setDownloadingDrops((prev) => ({ ...prev, [code]: 0 }));
+    const dropDocId = `beam_${code}`;
+    let pc: RTCPeerConnection | null = null;
+    let unsubSender: (() => void) | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (unsubSender) unsubSender();
+    };
+
+    try {
+      const snap = await getDoc(doc(db, "files", dropDocId));
+      const data = snap.data();
+      if (!data?.offer) {
+        cleanup();
+        setDownloadingDrops((prev) => {
+          const next = { ...prev };
+          delete next[code];
+          return next;
+        });
+        router.push(`/drop/${code}`);
+        return;
+      }
+
+      pc = new RTCPeerConnection(DROP_ICE_SERVERS);
+      activePeersRef.current.push(pc);
+
+      const totalSize = m.fileSize || data.fileSize || 0;
+      const fileType = m.fileType || data.fileType || "image/png";
+      const fileName = m.fileName || data.fileName || `image-${code}.png`;
+      const chunks: ArrayBuffer[] = [];
+      let received = 0;
+
+      timeoutId = setTimeout(() => {
+        cleanup();
+        setDownloadingDrops((prev) => {
+          const next = { ...prev };
+          delete next[code];
+          return next;
+        });
+        toast("Direct peer timed out. Opening Drop page...", "info");
+        router.push(`/drop/${code}`);
+      }, 15000);
+
+      pc.ondatachannel = (event) => {
+        const channel = event.channel;
+        channel.binaryType = "arraybuffer";
+        channel.onmessage = (ev) => {
+          if (typeof ev.data === "string") {
+            try {
+              const ctrl = JSON.parse(ev.data);
+              if (ctrl.__EOF__) {
+                cleanup();
+                const blob = new Blob(chunks, { type: fileType });
+                const objectUrl = URL.createObjectURL(blob);
+                setDownloadedDrops((prev) => ({ ...prev, [code]: objectUrl }));
+                setDownloadingDrops((prev) => {
+                  const next = { ...prev };
+                  delete next[code];
+                  return next;
+                });
+                const a = document.createElement("a");
+                a.href = objectUrl;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                toast(`Downloaded "${fileName}"`, "success");
+              }
+            } catch {}
+            return;
+          }
+          const buf = ev.data as ArrayBuffer;
+          chunks.push(buf);
+          received += buf.byteLength;
+          if (totalSize > 0) {
+            setDownloadingDrops((prev) => ({
+              ...prev,
+              [code]: Math.min(99, Math.round((received / totalSize) * 100)),
+            }));
+          }
+        };
+      };
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          addDoc(collection(db, "files", dropDocId, "receiverCandidates"), e.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await updateDoc(doc(db, "files", dropDocId), {
+        answer: { type: answer.type, sdp: answer.sdp },
+      });
+
+      unsubSender = onSnapshot(collection(db, "files", dropDocId, "senderCandidates"), (candSnap) => {
+        candSnap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            pc?.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+          }
+        });
+      });
+    } catch {
+      cleanup();
+      setDownloadingDrops((prev) => {
+        const next = { ...prev };
+        delete next[code];
+        return next;
+      });
+      router.push(`/drop/${code}`);
     }
   };
 
@@ -697,6 +877,59 @@ export default function PadXConnectPage() {
                             </button>
                           )}
                         </div>
+                      ) : m.type === "drop" && isImageDropMessage(m) ? (
+                        (() => {
+                          const code = m.dropCode || "";
+                          const crispUrl = code ? downloadedDrops[code] : undefined;
+                          const progress = code ? downloadingDrops[code] : undefined;
+                          const previewSrc = crispUrl || m.thumbUrl;
+                          return (
+                            <div className="relative max-w-xs w-64 rounded-2xl overflow-hidden glass-frosted border border-slate-300/70 dark:border-white/20 shadow-sm bg-black/30">
+                              {previewSrc ? (
+                                <img
+                                  src={previewSrc}
+                                  alt={m.fileName || "Shared image"}
+                                  className={`w-full max-h-64 object-cover transition-all duration-300 ${
+                                    crispUrl ? "blur-0 scale-100" : "blur-lg scale-110 brightness-75"
+                                  }`}
+                                />
+                              ) : (
+                                <div className="h-44 w-full bg-slate-800/70 backdrop-blur-md flex items-center justify-center" />
+                              )}
+
+                              {!crispUrl && (
+                                <button
+                                  onClick={() => downloadDropImageInChat(m)}
+                                  disabled={progress !== undefined}
+                                  className="absolute inset-0 m-auto w-fit h-fit px-4 py-2 rounded-full bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/25 text-white text-xs font-bold flex items-center gap-2 shadow-lg transition"
+                                >
+                                  {progress !== undefined ? (
+                                    <>
+                                      <Loader2 size={15} className="animate-spin" />
+                                      <span>{progress > 0 ? `${progress}%` : "Connecting..."}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Download size={15} />
+                                      <span>{m.fileSize ? formatSize(m.fileSize) : "Download"}</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+
+                              {crispUrl && (
+                                <a
+                                  href={crispUrl}
+                                  download={m.fileName || `image-${code}.png`}
+                                  title="Save image"
+                                  className="absolute bottom-2 right-2 p-2 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white shadow transition"
+                                >
+                                  <Download size={14} />
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })()
                       ) : m.type === "drop" ? (
                         <div
                           className={`max-w-xs rounded-2xl p-3.5 border shadow-sm space-y-2 ${
