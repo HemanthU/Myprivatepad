@@ -66,6 +66,9 @@ export default function P2PDropReceiverPage() {
   const [showPreview, setShowPreview] = useState(false);
   const [receivedText, setReceivedText] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [hasLiveMedia, setHasLiveMedia] = useState(false);
+  const liveVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
 
   const chunksRef = useRef<ArrayBuffer[]>([]);
   const pendingDropDataRef = useRef<{ dropDocId: string; data: any } | null>(null);
@@ -91,6 +94,20 @@ export default function P2PDropReceiverPage() {
           setNetDiag(await getWebRtcDiagnostics(pc));
         }
       }, 2000);
+
+      pc.ontrack = (event) => {
+        const stream = event.streams[0] || remoteStreamRef.current || new MediaStream();
+        if (!event.streams[0]) stream.addTrack(event.track);
+        remoteStreamRef.current = stream;
+        setHasLiveMedia(true);
+        setStatus("receiving");
+        setTimeout(() => {
+          if (liveVideoRef.current && remoteStreamRef.current) {
+            liveVideoRef.current.srcObject = remoteStreamRef.current;
+            liveVideoRef.current.play().catch(() => {});
+          }
+        }, 50);
+      };
 
       pc.ondatachannel = (event) => {
         const channel = event.channel;
@@ -436,6 +453,21 @@ export default function P2PDropReceiverPage() {
                 </span>
               )}
             </div>
+
+            {hasLiveMedia && (
+              <div className="w-full rounded-2xl overflow-hidden border border-white/20 bg-black relative shadow-xl">
+                <video
+                  ref={liveVideoRef}
+                  autoPlay
+                  playsInline
+                  controls
+                  className="w-full max-h-[52vh] object-contain"
+                />
+                <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold uppercase tracking-wider animate-pulse">
+                  Live Stream
+                </span>
+              </div>
+            )}
 
             {receivedText !== null && (
               <div className="w-full glass-frosted border border-slate-300/80 dark:border-white/20 rounded-2xl p-4 space-y-3 shadow-lg">

@@ -39,14 +39,19 @@ import {
   Users,
   History,
   FileText,
+  Monitor,
+  Video,
 } from "lucide-react";
 
 export default function DropHubPage() {
   const router = useRouter();
   const { toast } = useToast();
   const [mode, setMode] = useState<"receive" | "send" | "devices" | "rooms" | "history">("receive");
-  const [sendKind, setSendKind] = useState<"file" | "text">("file");
+  const [sendKind, setSendKind] = useState<"file" | "text" | "media">("file");
   const [textPayload, setTextPayload] = useState("");
+  const [liveMediaKind, setLiveMediaKind] = useState<"screen" | "camera" | null>(null);
+  const liveStreamRef = useRef<MediaStream | null>(null);
+  const livePreviewRef = useRef<HTMLVideoElement>(null);
   const [code, setCode] = useState("");
   const [dropPin, setDropPin] = useState("");
   const [showQrScanner, setShowQrScanner] = useState(false);
@@ -141,6 +146,11 @@ export default function DropHubPage() {
     pausedRef.current = false;
     setIsPaused(false);
     setNetDiag(null);
+    setLiveMediaKind(null);
+    if (liveStreamRef.current) {
+      liveStreamRef.current.getTracks().forEach((t) => t.stop());
+      liveStreamRef.current = null;
+    }
     resumeResolverRef.current?.();
     resumeResolverRef.current = null;
     channelRef.current = null;
@@ -166,6 +176,100 @@ export default function DropHubPage() {
     if (!next) {
       resumeResolverRef.current?.();
       resumeResolverRef.current = null;
+    }
+  };
+
+  const startLiveMediaDrop = async (kind: "screen" | "camera") => {
+    try {
+      const stream =
+        kind === "screen"
+          ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+          : await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+
+      await stopDrop();
+      liveStreamRef.current = stream;
+      setLiveMediaKind(kind);
+
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let dropId = "";
+      for (let i = 0; i < 6; i++) dropId += chars[Math.floor(Math.random() * chars.length)];
+      const dropUrl = `${window.location.origin}/drop/${dropId}`;
+      const label = kind === "screen" ? "Live Screen Share" : "Live Camera Stream";
+      const virtualFile = new File([], label, { type: "media/padx-live" });
+      setDropSession({ id: dropId, file: virtualFile, url: dropUrl, status: "waiting", progress: 100 });
+
+      const pc = new RTCPeerConnection(DROP_ICE_SERVERS);
+      dropPcRef.current = pc;
+      stream.getTracks().forEach((track) => {
+        pc.addTrack(track, stream);
+        track.onended = () => {
+          stopDrop();
+        };
+      });
+
+      const diagInterval = setInterval(async () => {
+        if (pc.connectionState === "connected") {
+          setDropSession((prev) => (prev ? { ...prev, status: "streaming" } : null));
+          setNetDiag(await getWebRtcDiagnostics(pc));
+        }
+      }, 1500);
+
+      const dropDocId = `beam_${dropId}`;
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          addDoc(collection(db, "files", dropDocId, "senderCandidates"), e.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      const pinHash = dropPin.trim() ? await hashPasscode(dropPin.trim()) : null;
+      const dropRef = doc(db, "files", dropDocId);
+      await setDoc(dropRef, {
+        padId: "__beam__",
+        fileName: label,
+        fileSize: 0,
+        fileType: "media/padx-live",
+        offer: { type: offer.type, sdp: offer.sdp },
+        pinHash,
+        createdAt: new Date().toISOString(),
+      });
+
+      let answerApplied = false;
+      const unsubRoom = onSnapshot(dropRef, (snap) => {
+        const d = snap.data();
+        if (d?.answer && !answerApplied) {
+          answerApplied = true;
+          pc.setRemoteDescription(new RTCSessionDescription(d.answer)).catch(() => {});
+          setDropSession((prev) => (prev ? { ...prev, status: "streaming" } : null));
+        }
+      });
+
+      const unsubCand = onSnapshot(collection(db, "files", dropDocId, "receiverCandidates"), (snap) => {
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+          }
+        });
+      });
+
+      dropCleanupRef.current = () => {
+        clearInterval(diagInterval);
+        unsubRoom();
+        unsubCand();
+      };
+
+      setTimeout(() => {
+        if (livePreviewRef.current && liveStreamRef.current) {
+          livePreviewRef.current.srcObject = liveStreamRef.current;
+          livePreviewRef.current.play().catch(() => {});
+        }
+      }, 60);
+
+      toast(`${label} code "${dropId}" ready!`, "info");
+    } catch {
+      toast("Permission denied or media unavailable.", "error");
     }
   };
 
@@ -477,6 +581,15 @@ export default function DropHubPage() {
               </button>
             </div>
 
+            {liveMediaKind && (
+              <div className="w-full rounded-2xl overflow-hidden border border-white/20 bg-black relative">
+                <video ref={livePreviewRef} muted playsInline autoPlay className="w-full max-h-44 object-contain" />
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold uppercase tracking-wider animate-pulse">
+                  Live {liveMediaKind}
+                </span>
+              </div>
+            )}
+
             <ThermalReceipt
               title="*** PADX DROP ***"
               subtitle={dropSession.file.name}
@@ -631,8 +744,8 @@ export default function DropHubPage() {
               </form>
             ) : (
               <div className="w-full flex flex-col gap-3.5">
-                {/* File / Text Mode Pill */}
-                <div className="flex items-center justify-center gap-1.5">
+                {/* File / Text / Live Media Mode Pill */}
+                <div className="flex items-center justify-center gap-1.5 flex-wrap">
                   <button
                     type="button"
                     onClick={() => setSendKind("file")}
@@ -655,9 +768,53 @@ export default function DropHubPage() {
                   >
                     <FileText size={12} /> Text / Link
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setSendKind("media")}
+                    className={`px-3 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all ${
+                      sendKind === "media"
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-black"
+                        : "glass-clear text-slate-500 dark:text-gray-400"
+                    }`}
+                  >
+                    <Monitor size={12} /> Live Media
+                  </button>
                 </div>
 
-                {sendKind === "text" ? (
+                {sendKind === "media" ? (
+                  <div className="w-full flex flex-col gap-3">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => startLiveMediaDrop("screen")}
+                        className="py-6 px-3 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 flex flex-col items-center gap-2 transition-all"
+                      >
+                        <Monitor size={24} />
+                        <span className="text-xs font-bold">Share Screen</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startLiveMediaDrop("camera")}
+                        className="py-6 px-3 rounded-2xl glass-clear hover:glass-frosted border border-slate-300 dark:border-white/20 flex flex-col items-center gap-2 transition-all"
+                      >
+                        <Video size={24} />
+                        <span className="text-xs font-bold">Camera &amp; Audio</span>
+                      </button>
+                    </div>
+                    <div className="relative w-full">
+                      <Lock size={13} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={8}
+                        value={dropPin}
+                        onChange={(e) => setDropPin(e.target.value)}
+                        placeholder="PIN (Optional)"
+                        className="w-full pl-9 pr-4 py-2.5 rounded-2xl glass-clear border border-slate-300 dark:border-white/20 outline-none text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                ) : sendKind === "text" ? (
                   <div className="w-full flex flex-col gap-2.5">
                     <textarea
                       value={textPayload}
