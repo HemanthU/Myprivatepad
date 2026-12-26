@@ -38,15 +38,23 @@ export default function AntigravityParticles({
     let rafId = 0;
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
-    const count = width < 640 ? 48 : 90;
+    const count = width < 640 ? 64 : 128;
+    const cols = Math.ceil(Math.sqrt((count * width) / Math.max(1, height)));
+    const rows = Math.ceil(count / cols);
+    const cellW = width / cols;
+    const cellH = height / rows;
 
-    const particles = Array.from({ length: count }, () => ({
-      x: Math.random() * width,
-      y: Math.random() * height,
-      vx: (Math.random() - 0.5) * 0.55,
-      vy: (Math.random() - 0.5) * 0.55,
-      r: Math.random() * 2.8 + 2.0,
-    }));
+    const particles = Array.from({ length: count }, (_, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      return {
+        x: (col + 0.15 + Math.random() * 0.7) * cellW,
+        y: (row + 0.15 + Math.random() * 0.7) * cellH,
+        vx: (Math.random() - 0.5) * 0.55,
+        vy: (Math.random() - 0.5) * 0.55,
+        r: Math.random() * 2.8 + 2.0,
+      };
+    });
 
     const mouse = { x: -9999, y: -9999 };
     const onMove = (e: MouseEvent) => {

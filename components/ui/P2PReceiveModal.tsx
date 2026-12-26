@@ -226,9 +226,27 @@ export default function P2PReceiveModal({ isOpen, onClose, onSaveToPad }: P2PRec
       });
 
       const unsubRoom = onSnapshot(beamRef, (roomSnap) => {
-        if (!roomSnap.exists() && totalBytes < (data.fileSize || 1)) {
-          setStatus("error");
-          setErrorMsg("Sender disconnected before transfer finished.");
+        if (!roomSnap.exists()) {
+          if (data.isLiveStream) {
+            setStatus("error");
+            setErrorMsg(
+              data.fileType === "remote-desktop/webrtc"
+                ? "Remote session ended by host."
+                : "Host ended the live stream."
+            );
+          } else if (totalBytes < (data.fileSize || 1)) {
+            setStatus("error");
+            setErrorMsg(
+              data.fileType === "text/padx-drop"
+                ? "Sender closed the text drop before delivery."
+                : "Sender disconnected before transfer finished."
+            );
+          }
+          return;
+        }
+        const roomData = roomSnap.data();
+        if (data.isLiveStream && typeof roomData?.paused === "boolean") {
+          setStatus(roomData.paused ? "paused" : "receiving");
         }
       });
 

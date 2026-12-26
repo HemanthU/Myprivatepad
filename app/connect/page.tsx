@@ -237,6 +237,7 @@ export default function PadXConnectPage() {
   const [activeRemoteCode, setActiveRemoteCode] = useState<string | null>(null);
   const [agentConnected, setAgentConnected] = useState(false);
   const [remoteControlPaused, setRemoteControlPaused] = useState(false);
+  const [liveStreamPaused, setLiveStreamPaused] = useState(false);
   const [remoteViewer, setRemoteViewer] = useState<{ code: string; title?: string } | null>(null);
   const [remoteCodeInput, setRemoteCodeInput] = useState("");
   const [downloadedDrops, setDownloadedDrops] = useState<Record<string, string>>({});
@@ -793,8 +794,22 @@ export default function PadXConnectPage() {
     setAgentConnected(false);
     setActiveRemoteCode(null);
     setRemoteControlPaused(false);
+    setLiveStreamPaused(false);
     remoteControlPausedRef.current = false;
     setLivePreviewKind(null);
+  };
+
+  const toggleLiveStreamPause = () => {
+    const next = !liveStreamPaused;
+    setLiveStreamPaused(next);
+    if (liveStreamRef.current) {
+      liveStreamRef.current.getTracks().forEach((t) => {
+        t.enabled = !next;
+      });
+    }
+    if (remoteReliableDcRef.current?.readyState === "open") {
+      remoteReliableDcRef.current.send(JSON.stringify({ type: "stream_paused", paused: next }));
+    }
   };
 
   const postClipboardToChat = async (text: string, thread: ActiveThread) => {
@@ -1769,20 +1784,49 @@ export default function PadXConnectPage() {
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={toggleLiveStreamPause}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 ${
+                          liveStreamPaused ? "bg-amber-500 text-black" : "bg-white/15 hover:bg-white/25 text-white"
+                        }`}
+                        title={liveStreamPaused ? "Resume Live Stream" : "Pause Live Stream"}
+                      >
+                        {liveStreamPaused ? <Play size={11} /> : <Pause size={11} />}
+                        {liveStreamPaused ? "Resume Stream" : "Pause Stream"}
+                      </button>
                       {livePreviewKind === "remote" && (
-                        <button
-                          onClick={() => {
-                            const next = !remoteControlPaused;
-                            setRemoteControlPaused(next);
-                            remoteControlPausedRef.current = next;
-                          }}
-                          className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 ${
-                            remoteControlPaused ? "bg-amber-500 text-black" : "bg-white/15 hover:bg-white/25 text-white"
-                          }`}
-                        >
-                          {remoteControlPaused ? <Play size={11} /> : <Pause size={11} />}
-                          {remoteControlPaused ? "Resume Control" : "Pause Control"}
-                        </button>
+                        <>
+                          <button
+                            onClick={async () => {
+                              try {
+                                const txt = await navigator.clipboard.readText();
+                                if (txt && activeThread) {
+                                  await postClipboardToChat(txt, activeThread);
+                                  toast("Clipboard posted to chat!", "success");
+                                }
+                              } catch {
+                                toast("Allow clipboard access or run Windows Agent for auto-sync.", "info");
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1"
+                            title="Post current clipboard to chat"
+                          >
+                            <Copy size={11} /> Sync Clip
+                          </button>
+                          <button
+                            onClick={() => {
+                              const next = !remoteControlPaused;
+                              setRemoteControlPaused(next);
+                              remoteControlPausedRef.current = next;
+                            }}
+                            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 ${
+                              remoteControlPaused ? "bg-amber-500 text-black" : "bg-white/15 hover:bg-white/25 text-white"
+                            }`}
+                          >
+                            {remoteControlPaused ? <Play size={11} /> : <Pause size={11} />}
+                            {remoteControlPaused ? "Resume Control" : "Pause Control"}
+                          </button>
+                        </>
                       )}
                       <button
                         onClick={stopChatLiveMedia}

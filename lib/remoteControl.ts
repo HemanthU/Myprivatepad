@@ -8,6 +8,7 @@ export type RemoteControlEvent =
   | { type: "release_modifiers" }
   | { type: "set_clipboard"; text: string }
   | { type: "clipboard_copied"; text: string }
+  | { type: "stream_paused"; paused: boolean }
   | { type: "laser"; x: number; y: number; active: boolean };
 
 const SPECIAL_VK: Record<string, number> = {

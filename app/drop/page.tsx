@@ -187,6 +187,14 @@ export default function DropHubPage() {
     const next = !pausedRef.current;
     pausedRef.current = next;
     setIsPaused(next);
+    if (liveStreamRef.current) {
+      liveStreamRef.current.getTracks().forEach((t) => {
+        t.enabled = !next;
+      });
+    }
+    if (dropSession?.id) {
+      setDoc(doc(db, "files", `beam_${dropSession.id}`), { paused: next }, { merge: true }).catch(() => {});
+    }
     if (channelRef.current?.readyState === "open") {
       channelRef.current.send(JSON.stringify({ __CTRL__: next ? "PAUSE" : "RESUME" }));
     }
@@ -552,7 +560,15 @@ export default function DropHubPage() {
                 <button
                   onClick={togglePause}
                   className="p-2.5 rounded-full glass-frosted border border-slate-300/80 dark:border-white/20 shrink-0"
-                  title={isPaused ? "Resume Transfer" : "Pause Transfer"}
+                  title={
+                    isPaused
+                      ? liveMediaKind
+                        ? "Resume Stream"
+                        : "Resume Transfer"
+                      : liveMediaKind
+                      ? "Pause Stream"
+                      : "Pause Transfer"
+                  }
                 >
                   {isPaused ? <Play size={16} /> : <Pause size={16} />}
                 </button>
@@ -588,8 +604,14 @@ export default function DropHubPage() {
             {liveMediaKind && (
               <div className="w-full rounded-2xl overflow-hidden border border-white/20 bg-black relative">
                 <video ref={livePreviewRef} muted playsInline autoPlay className="w-full max-h-44 object-contain" />
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold uppercase tracking-wider animate-pulse">
-                  Live {liveMediaKind}
+                <span
+                  className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                    isPaused
+                      ? "bg-amber-500 text-black"
+                      : "bg-red-500 text-white animate-pulse"
+                  }`}
+                >
+                  {isPaused ? `Paused ${liveMediaKind}` : `Live ${liveMediaKind}`}
                 </span>
               </div>
             )}

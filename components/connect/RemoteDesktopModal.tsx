@@ -49,6 +49,7 @@ export default function RemoteDesktopModal({
   const rafRef = useRef<number>(0);
 
   const [status, setStatus] = useState<"connecting" | "connected" | "error">("connecting");
+  const [streamPaused, setStreamPaused] = useState(false);
   const [controlEnabled, setControlEnabled] = useState(true);
   const [audioMuted, setAudioMuted] = useState(false);
   const [clipDraft, setClipDraft] = useState("");
@@ -97,6 +98,8 @@ export default function RemoteDesktopModal({
                 if (parsed.type === "clipboard_copied" && parsed.text) {
                   setLastSyncedClip(parsed.text);
                   onRemoteClipboardReceived?.(parsed.text);
+                } else if (parsed.type === "stream_paused") {
+                  setStreamPaused(parsed.paused);
                 }
               } catch {}
             };
@@ -237,6 +240,20 @@ export default function RemoteDesktopModal({
 
         <div className="flex items-center gap-1.5">
           <button
+            onClick={() => {
+              sendReliable({ type: "keydown", vk: 0x11, code: "ControlLeft", key: "Control" });
+              sendReliable({ type: "keydown", vk: 0x43, code: "KeyC", key: "c" });
+              sendReliable({ type: "keyup", vk: 0x43, code: "KeyC", key: "c" });
+              sendReliable({ type: "keyup", vk: 0x11, code: "ControlLeft", key: "Control" });
+              toast("Triggered Ctrl+C on remote — copied text will appear in chat!", "info");
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold flex items-center gap-1.5"
+            title="Copy selected text on controlled device into chat"
+          >
+            <Clipboard size={13} /> Copy to Chat
+          </button>
+
+          <button
             onClick={() => setControlEnabled((v) => !v)}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
               controlEnabled
@@ -286,6 +303,12 @@ export default function RemoteDesktopModal({
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white z-10">
             <p className="text-sm font-bold text-red-400">Unable to connect to Remote Session</p>
             <p className="text-xs text-zinc-400">Ask the host to start Remote Screen Share again.</p>
+          </div>
+        )}
+        {status === "connected" && streamPaused && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 backdrop-blur-md text-white z-10">
+            <p className="text-sm font-extrabold text-amber-400">Stream Paused by Host</p>
+            <p className="text-xs text-zinc-300">Waiting for host to resume screen share...</p>
           </div>
         )}
 
